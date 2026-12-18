@@ -38,7 +38,16 @@ def _analyses() -> dict:
 
 
 def vocabulary() -> list[dict]:
-    return _load("vocabulary.json")
+    """附加离线索引，旧版资源缺少索引时仍可学习。原有例句供选择题使用。"""
+    index = _load("vocab_exam_index.json") or {}
+    words = []
+    for item in _load("vocabulary.json"):
+        extra = index.get(item["word"], {})
+        words.append(dict(item, exam_freq=extra.get("exam_freq", 0),
+                          exam_count=extra.get("exam_count", 0),
+                          exam_examples=extra.get("exam_examples", []),
+                          exam_notes=extra.get("exam_notes", [])))
+    return words
 
 
 def _merge(target: dict, extra: dict) -> None:

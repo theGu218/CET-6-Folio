@@ -3,6 +3,7 @@ import json
 import re
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import content
 from tools.fix_vocabulary import clean_word
@@ -11,6 +12,73 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 class ContentTests(unittest.TestCase):
+    def test_exam_word_forms_and_sentences(self):
+        from tools.enrich_vocab_from_exams import form_index, sentences
+        forms = form_index([dict(word=w, pos=p) for w, p in [
+            ("hop", "v."), ("implement", "v."), ("policy", "n."), ("large", "adj."),
+            ("admit", "v."), ("conclude", "v."), ("given", "adj."), ("give", "v.")]])
+        for form, base in [("implementing", "implement"), ("policies", "policy"),
+                           ("larger", "large"), ("admitted", "admit"), ("hopping", "hop"),
+                           ("concluded", "conclude"), ("given", "given")]:
+            self.assertEqual(forms[form], base)
+        for token in ("implementation", "hoping", "policying", "reinvented"):
+            self.assertNotIn(token, forms)
+        first = "Dr. Jones works in the U.S. education system."
+        self.assertEqual(list(sentences(first + " Why?")), [first, "Why?"])
+        question = "When someone asks 'why?' we explain."
+        self.assertEqual(list(sentences(question)), [question])
+
+    def test_counts_use_restored_text_and_distinct_papers(self):
+        from tools.enrich_vocab_from_exams import build_index
+        words = [dict(word="implement", pos="v."), dict(word="tan", pos="v.")]
+        cloze = dict(id="c", passage="They {26} it. Implementation takes time.",
+                     wordbank=[dict(letter="B", word="implemented")],
+                     blanks=[dict(num=26, answer="B", word="implemented")])
+        matching = dict(id="2024-12-1-matching", paragraphs=[
+            dict(text="Tan can implement it and implement it again.")])
+        exam = dict(id="a", label="A", cloze=cloze, matching=matching, careful=[])
+        index = build_index(words, [exam, dict(exam, id="b", label="B")])
+        self.assertNotIn("tan", index)
+        item = index["implement"]
+        self.assertEqual((item["exam_freq"], item["exam_count"]), (6, 2))
+        self.assertEqual(len(item["exam_examples"]), 2)
+        self.assertIn("They implemented it.", [x["sentence"] for x in item["exam_examples"]])
+        self.assertIn("{26}", cloze["passage"])
+
+    def test_old_packages_without_index_can_load_vocabulary(self):
+        raw = [{"word": "test", "example": "A test."}]
+        with patch.object(content, "_load", side_effect=lambda name: raw if name == "vocabulary.json" else []):
+            item, = content.vocabulary()
+        self.assertEqual(item["exam_examples"], [])
+        self.assertEqual(item["exam_freq"], 0)
+        self.assertEqual(item["example"], "A test.")
+        self.assertNotIn("exam_freq", raw[0])
+
+    def test_exam_index_matches_source(self):
+        from tools.enrich_vocab_from_exams import build_index, passages
+        exams = content.reading()
+        raw = json.loads((ROOT / "content/vocabulary.json").read_text(encoding="utf-8"))
+        index = build_index(raw, exams)
+        self.assertEqual(index, json.loads((ROOT / "content/vocab_exam_index.json").read_text(encoding="utf-8")))
+        bodies = {(e["id"], pid): paragraphs for e in exams for pid, _, paragraphs in passages(e)}
+        self.assertEqual(len(bodies), 72)
+        self.assertGreater(len(index), 800)
+        for word, data in index.items():
+            self.assertGreaterEqual(data["exam_freq"], data["exam_count"])
+            self.assertTrue(1 <= data["exam_count"] <= len(exams))
+            examples = data["exam_examples"]
+            self.assertTrue(1 <= len(examples) <= 3, word)
+            self.assertEqual(len({x["sentence"] for x in examples}), len(examples))
+            for x in examples:
+                source = bodies[x["exam_id"], x["passage_id"]][x["paragraph"] - 1]
+                self.assertIn(x["sentence"], source)
+                self.assertNotRegex(x["sentence"], r"\{\d+\}")
+                self.assertRegex(x["sentence"], r"(?<![A-Za-z])" + re.escape(x["matched_word"]) + r"(?![A-Za-z])")
+        for original, item in zip(raw, content.vocabulary(), strict=True):
+            self.assertEqual({k: item[k] for k in original}, original)
+            data = index.get(item["word"], dict(exam_freq=0, exam_count=0, exam_notes=[], exam_examples=[]))
+            self.assertEqual({k: item[k] for k in data}, data)
+
     def test_vocabulary_cleanup_is_stable(self):
         words = content.vocabulary()
         self.assertEqual(len(words), 2163)

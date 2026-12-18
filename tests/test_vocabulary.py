@@ -3,6 +3,7 @@ import json
 import random
 import sys
 import unittest
+from copy import deepcopy
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -155,6 +156,81 @@ class VocabularyServiceTests(unittest.TestCase):
         self.assertNotIn("abundant", new_words)
         found = [item for item in self.service.words if item["word"] == "abundant"]
         self.assertTrue(found)
+
+    def test_reduced_word_leaves_all_queues_and_restores_progress(self):
+        self.service.toggle_star("abuse")
+        self.service.rate("abuse", "forget")
+        before = self.service.state("abuse")
+        self.service.set_reduced("abuse")
+        self.assertEqual(self.service.state("abuse")["status"], "已斩")
+        self.assertEqual(self.service.summary()["wrong"], 0)
+        self.assertTrue(self.store.is_starred("abuse"))
+        for mode in ("daily", "wrong", "star", "new", "review"):
+            self.assertNotIn(WORDS[-1], self.service.queue(mode))
+        other = VocabularyService(WORDS, ProgressStore(self.store.path))
+        other.set_reduced("abuse", False)
+        self.assertEqual(other.state("abuse"), before)
+        self.assertEqual(other.queue("wrong"), [WORDS[-1]])
+
+    def test_undo_new_word_restores_queue_and_preserves_other_activity(self):
+        session = self.service.start_session()
+        queue = list(session.pending)
+        word = session.current["word"]
+        session.rate("forget")
+        self.service.toggle_star(word)
+        self.store.touch("questions", 3)
+        session.undo()
+        self.assertEqual(session.pending, queue)
+        self.assertEqual(session.repeats, {})
+        saved = ProgressStore(self.store.path)
+        self.assertNotIn(word, saved.word_states())
+        self.assertNotIn(word, saved.data["word_history"])
+        self.assertTrue(saved.is_starred(word))
+        self.assertEqual(saved.activity_today()["questions"], 3)
+        self.assertEqual(saved.activity_today()["new_words"], 0)
+        self.assertEqual(saved.activity_today()["words"], 0)
+        with self.assertRaises(ValueError):
+            session.undo()
+
+    def test_undo_keeps_only_one_step_and_restores_full_error_history(self):
+        self.service.rate("abandon", "know")
+        old_token = self.service.undo_token
+        self.store.data["word_history"]["abandon"] = [{"date": str(i)} for i in range(20)]
+        before = deepcopy(self.store.data)
+        self.service.record("abandon", "zh_en", False, "abuse")
+        with self.assertRaises(ValueError):
+            self.service.undo(old_token)
+        self.service.undo()
+        self.assertEqual(self.store.data, before)
+        self.assertIsNone(self.service.undo_token)
+
+    def test_undo_reduce_at_end_of_round_and_reject_stale_undo(self):
+        self.store.settings["daily_words"] = 1
+        session = self.service.start_session()
+        word = session.current["word"]
+        session.reduce()
+        self.assertIsNone(session.current)
+        session.undo()
+        self.assertEqual(session.current["word"], word)
+        self.assertNotIn(word, self.store.word_states())
+        session.rate("know")
+        self.service.rate("abuse", "fuzzy")
+        with self.assertRaises(ValueError):
+            session.undo()
+        self.assertIsNone(session.current)
+
+    def test_active_session_skips_a_word_reduced_in_the_dictionary(self):
+        session = self.service.start_session()
+        word = session.current["word"]
+        following = session.pending[1]
+        self.service.set_reduced(word)
+        self.assertEqual(session.current, following)
+
+    def test_no_undo_after_replacing_progress(self):
+        self.service.rate("abuse", "forget")
+        self.store.data = deepcopy(self.store.data)
+        with self.assertRaises(ValueError):
+            self.service.undo()
 
     def test_new_words_follow_tier_order(self):
         words = [item["word"] for item in self.service.new_words(5)]

@@ -5,6 +5,7 @@ import random
 import re
 from copy import deepcopy
 from datetime import date, timedelta
+from uuid import uuid4
 
 MODES = ("en_zh", "zh_en", "context")
 MODE_NAMES = {"en_zh": "英译汉", "zh_en": "汉译英", "context": "语境选择"}
@@ -53,6 +54,36 @@ def schedule(state: dict, rating: str, today: date) -> None:
         state["stage"] = 4
 
 
+class _Undo:
+    """保存上一次变更涉及的单词及计数，其他模块的数据不回滚。"""
+
+    def __init__(self, data: dict, word: str, day: str | None):
+        self.token = uuid4().hex
+        self.data = data
+        self.word = word
+        self.day = day
+        self.state = deepcopy(data["words"].get(word))
+        self.history = deepcopy(data["word_history"].get(word))
+        self.activity = deepcopy(data["activity"].get(day))
+
+    def restore(self):
+        for table, value in (("words", self.state), ("word_history", self.history)):
+            if value is None:
+                self.data[table].pop(self.word, None)
+            else:
+                self.data[table][self.word] = value
+        if self.day is None:
+            return
+        bucket = self.data["activity"][self.day]
+        for key in ("words", "new_words", "reviews"):
+            if self.activity is not None and key not in self.activity:
+                bucket.pop(key, None)
+            else:
+                bucket[key] = (self.activity or {}).get(key, 0)
+        if self.activity is None and not any(bucket.values()):
+            del self.data["activity"][self.day]
+
+
 class VocabularyService:
     def __init__(self, words: list[dict], store):
         self.by_word = {}
@@ -60,6 +91,7 @@ class VocabularyService:
             self.by_word.setdefault(item["word"].lower(), item)
         self.words = list(self.by_word.values())
         self.store = store
+        self._undo: _Undo | None = None
 
     # ---------------- 状态 ----------------
     def state(self, word: str) -> dict:
@@ -307,6 +339,7 @@ class VocabularyService:
         state = deepcopy(self.state(word))
         if state["reduced"]:
             raise ValueError("已斩的单词请先恢复学习")
+        self._undo = _Undo(self.store.data, word, day)
         first = not state["seen"]
         first_today = state["last_seen"] != day
         schedule(state, rating, today)
@@ -345,9 +378,35 @@ class VocabularyService:
         return state
 
     def set_reduced(self, word: str, reduced: bool = True) -> None:
+        item = self.item(word)
+        if not item:
+            raise ValueError("未知的单词")
+        word = item["word"]
         state = self.state(word)
+        if state["reduced"] == reduced:
+            return
+        self._undo = _Undo(self.store.data, word, None)
+        if reduced:
+            state["status_before_reduce"] = state["status"]
+            state["status"] = "已斩"
+        elif state["status"] == "已斩":
+            fallback = "待复习" if state["seen"] else "未学"
+            state["status"] = state.pop("status_before_reduce", fallback)
         state["reduced"] = reduced
         self.store.set_word_state(word, state)
+        self.store.save()
+
+    @property
+    def undo_token(self) -> str | None:
+        if self._undo and self._undo.data is self.store.data:
+            return self._undo.token
+        return None
+
+    def undo(self, token: str | None = None) -> None:
+        if not self.undo_token or (token is not None and token != self.undo_token):
+            raise ValueError("没有可撤销的操作，或已进行下一次评定")
+        self._undo.restore()
+        self._undo = None
         self.store.save()
 
     def toggle_star(self, word: str) -> bool:
@@ -376,17 +435,39 @@ class ReviewSession:
         self.pending = items
         self.rng = rng
         self.repeats: dict[str, int] = {}
+        self._previous = None
 
     @property
     def current(self) -> dict | None:
+        # 学习过程中也可以从词库列表斩词，跳过这些已排入本轮的词。
+        while self.pending and self.service.state(self.pending[0]["word"])["reduced"]:
+            self.pending.pop(0)
         return self.pending[0] if self.pending else None
+
+    def _advance(self):
+        self._previous = (self.service.undo_token, self.pending.copy(), self.repeats.copy())
+        return self.pending.pop(0)
+
+    def undo(self):
+        if self._previous is None:
+            raise ValueError("本轮没有可撤销的操作")
+        token, pending, repeats = self._previous
+        self.service.undo(token)
+        self.pending, self.repeats = pending, repeats
+        self._previous = None
+
+    def reduce(self):
+        if not self.current:
+            raise ValueError("本轮已结束")
+        self.service.set_reduced(self.current["word"])
+        self._advance()
 
     def rate(self, rating: str) -> dict:
         if not self.current:
             raise ValueError("本轮已结束")
         word = self.current["word"]
         result = self.service.rate(word, rating)
-        item = self.pending.pop(0)
+        item = self._advance()
         count = self.repeats.get(word, 0)
         if rating != "know" and count < 3:
             gap = self.rng.randint(2, 3) if rating == "forget" else self.rng.randint(5, 8)

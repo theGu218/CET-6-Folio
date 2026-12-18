@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import tempfile
 from copy import deepcopy
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -26,6 +27,10 @@ LEGACY_KEYS = {
     "reading_completed": "reading", "writing": "writings", "translation": "translations",
 }
 LEGACY_INTERVALS = (0, 1, 2, 4, 7, 15, 30)
+
+
+class UnsupportedSchema(ValueError):
+    """拒绝用本版本覆盖未识别的数据格式。"""
 
 
 def resource_path(name: str) -> Path:
@@ -56,9 +61,8 @@ _DATA_DIR: Path | None = None
 def dir_writable(path: Path) -> bool:
     try:
         path.mkdir(parents=True, exist_ok=True)
-        probe = path / ".write_test"
-        probe.write_text("ok", encoding="utf-8")
-        probe.unlink()
+        with tempfile.TemporaryFile(dir=path):
+            pass
         return True
     except OSError:
         return False
@@ -70,7 +74,7 @@ def user_data_dir() -> Path:
         return _DATA_DIR
     # 便携模式：程序目录下已经有 data\progress.json 时优先用它，
     # 这样换机器/换版本时不会突然"看不到"之前的学习记录。
-    portable = _candidates()[1]
+    portable = _candidates()[-2]
     if (portable / "progress.json").exists() and dir_writable(portable):
         _DATA_DIR = portable
         return portable
@@ -88,6 +92,45 @@ def today_str() -> str:
 
 def now_str() -> str:
     return datetime.now().isoformat(timespec="seconds")
+
+
+def _encode(data: dict) -> bytes:
+    return json.dumps(data, ensure_ascii=False, indent=1, allow_nan=False).encode("utf-8")
+
+
+def _write_atomic(path: Path, payload: bytes) -> None:
+    """只在完整写入、刷盘后替换目标，失败时清理本次创建的临时文件。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stream = tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.name + ".", suffix=".tmp",
+                                        delete=False)
+    temp = Path(stream.name)
+    try:
+        with stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def _backup(path: Path, payload: bytes) -> Path:
+    """相同内容复用已有备份，重名且内容不同则另存，不覆盖历史文件。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    target = path
+    while True:
+        try:
+            with target.open("xb") as stream:
+                stream.write(payload)
+                stream.flush()
+                os.fsync(stream.fileno())
+        except FileExistsError:
+            if target.read_bytes() != payload:
+                target = path.with_name(f"{path.stem}_{datetime.now():%Y%m%d_%H%M%S_%f}.json")
+                continue
+        if target.read_bytes() != payload:
+            raise OSError("无法核实备份内容，已停止覆盖原记录。")
+        return target
 
 
 EMPTY_WORD_STATE = {
@@ -149,6 +192,9 @@ class ProgressStore:
         self.migrated_from = 0
         self.backup_failed = False
         self.save_failed = False
+        self.load_error = ""
+        self.save_error = ""
+        self.broken_copy = None
         self.read_path = self.path
         # 目标目录可能是“退而求其次”的可写目录；旧记录仍读 %APPDATA% 里的那份
         appdata = os.environ.get("APPDATA")
@@ -188,44 +234,47 @@ class ProgressStore:
         }
 
     def _load(self) -> dict:
-        data = self._defaults()
-        source = getattr(self, "read_path", self.path)
-        if not source.exists():
-            return data
         try:
-            raw = source.read_bytes()
-        except OSError:
-            return data
+            raw = self.read_path.read_bytes()
+        except FileNotFoundError:
+            return self._defaults()
+        except OSError as exc:
+            self.load_error = f"无法读取学习记录，已禁止覆盖原文件。{exc}"
+            self.save_failed = True
+            return self._defaults()
         try:
             saved = json.loads(raw)
-        except ValueError:
-            # 文件损坏：保留现场，避免覆盖用户数据
-            if source == self.path:
-                broken = self.path.with_name(f"progress_broken_{datetime.now():%Y%m%d%H%M%S}.json")
+            data = self._load_from_payload(saved)
+        except (ValueError, TypeError, OverflowError, RecursionError) as exc:
+            self.load_error = f"无法载入学习记录，原文件已保留。{exc}"
+            self.save_failed = True
+            if not isinstance(exc, UnsupportedSchema):
                 try:
-                    self.path.replace(broken)
+                    path = self.path.with_name(f"progress_broken_{datetime.now():%Y%m%d_%H%M%S}.json")
+                    self.broken_copy = _backup(path, raw)
                 except OSError:
-                    pass
-            return data
-        data = self._load_from_payload(saved)
+                    self.backup_failed = True
+            return self._defaults()
+
         version = int(saved.get("schema", saved.get("version", 1)))
         if version < SCHEMA:
             self.migrated_from = version
-            backup = source.with_name(f"progress_v{version}_backup.json")
-            if not backup.exists():
-                try:
-                    backup.write_bytes(raw)
-                except OSError:
-                    self.backup_failed = self.save_failed = True
+            try:
+                backup = _backup(self.path.with_name(f"progress_v{version}_backup.json"), raw)
+                data["meta"]["migration_backup"] = backup.name
+            except OSError as exc:
+                self.backup_failed = self.save_failed = True
+                self.save_error = f"无法创建升级备份，已禁止覆盖旧记录。{exc}"
         return data
 
     def _load_from_payload(self, saved: dict) -> dict:
         """启动、导入共用迁移规则。新字段即使为空也以新字段为准。"""
         if not isinstance(saved, dict) or not ("words" in saved or "word_status" in saved):
             raise ValueError("这不是 CET6Coach 的学习记录备份文件。")
-        version = int(saved.get("schema", saved.get("version", 1)))
-        if not 1 <= version <= SCHEMA:
-            raise ValueError(f"不支持存档版本 v{version}，请检查软件版本。")
+        version = saved.get("schema", saved.get("version", 1))
+        if not str(version).isdigit() or not 1 <= int(version) <= SCHEMA:
+            raise UnsupportedSchema(f"不支持存档版本 v{version}，请检查软件版本。")
+        version = int(version)
         data = self._defaults()
         saved = dict(saved)
         for old, new in LEGACY_KEYS.items():
@@ -234,12 +283,46 @@ class ProgressStore:
         for key, value in saved.items():
             if key in ("version", "schema"):
                 continue
-            if key == "settings" and isinstance(value, dict):
+            if key in data and not isinstance(value, type(data[key])):
+                raise ValueError(f"学习记录中的 {key} 格式错误。")
+            if key == "settings":
                 data["settings"].update(value)
             else:
                 data[key] = value
+        for name in ("activity", "reading", "wrong_questions", "writings", "translations"):
+            if any(not isinstance(x, dict) for x in data[name].values()):
+                raise ValueError(f"学习记录中的 {name} 条目格式错误。")
+        for name in ("imported_words", "imported_exams", "sessions", "accumulation"):
+            if any(not isinstance(x, dict) for x in data[name]):
+                raise ValueError(f"学习记录中的 {name} 条目格式错误。")
+        if any(not isinstance(x.get("word"), str) or not x["word"].strip() for x in data["imported_words"]):
+            raise ValueError("导入词表中缺少单词。")
+        if any(not isinstance(x, list) for x in data["word_history"].values()):
+            raise ValueError("单词历史格式错误。")
+        for key in ("daily_words", "daily_review_limit", "study_minutes", "reading_minutes"):
+            if not str(data["settings"][key]).isdecimal():
+                raise ValueError(f"学习目标 {key} 格式错误。")
+            data["settings"][key] = int(data["settings"][key])
+        for records, keys in (
+            (data["activity"].values(), ("minutes", "words", "questions", "reviews", "new_words")),
+            (data["sessions"], ("score", "total", "seconds")),
+        ):
+            for record in records:
+                if any(type(record[k]) not in (float, int) or record[k] < 0 for k in keys if k in record):
+                    raise ValueError("学习统计中的计数格式错误。")
         data["words"] = {}
         for word, raw in saved["words"].items():
+            if not isinstance(raw, dict) or not isinstance(raw.get("correct_days", []), list):
+                raise ValueError(f"单词 {word} 的复习记录格式错误。")
+            if (not all(isinstance(x, str) for x in raw.get("correct_days", []))
+                    or not isinstance(raw.get("mode_stats", {}), dict)
+                    or not isinstance(raw.get("next_review", ""), str)
+                    or any(type(raw[k]) is not int or raw[k] < 0 for k in (
+                        "seen", "stage", "correct", "wrong_count", "successful_reviews",
+                        "interval", "reps", "lapses") if k in raw)
+                    or type(raw.get("ease", 2.5)) not in (float, int)
+                    or not 1.3 <= raw.get("ease", 2.5) <= 3.0):
+                raise ValueError(f"单词 {word} 的复习参数错误。")
             state = dict(raw)
             if version < 4 and state.get("last_result") is True:
                 state["needs_review"] = False
@@ -249,28 +332,20 @@ class ProgressStore:
             data["meta"].update(migrated_from=version, migrated_at=now_str())
         return data
 
+    def _write(self, data: dict, *, restoring: bool = False) -> None:
+        if self.backup_failed or (self.load_error and not (restoring and self.broken_copy)):
+            raise OSError(self.load_error or self.save_error)
+        _write_atomic(self.path, _encode(data))
+        self.save_failed = False
+        self.save_error = ""
+
     def save(self) -> None:
-        """保存；失败时自动换一个可写目录重试，仍失败则只标记不中断使用。"""
-        if self.backup_failed:
+        """写入失败保留内存进度，避免把记录写入另一个已有存档的目录。"""
+        try:
+            self._write(self.data)
+        except OSError as exc:
             self.save_failed = True
-            return
-        payload = json.dumps(self.data, ensure_ascii=False, indent=1)
-        for attempt in (0, 1):
-            try:
-                self.path.parent.mkdir(parents=True, exist_ok=True)
-                temp = self.path.with_suffix(".tmp")
-                temp.write_text(payload, encoding="utf-8")
-                temp.replace(self.path)
-                self.save_failed = False
-                return
-            except OSError:
-                if attempt:
-                    break
-                for candidate in _candidates():
-                    if dir_writable(candidate):
-                        self.path = candidate / self.path.name
-                        break
-        self.save_failed = True
+            self.save_error = str(exc)
 
     # ---------------- 设置与活动 ----------------
     @property
@@ -457,18 +532,32 @@ class ProgressStore:
 
     # ---------------- 备份 / 重置 ----------------
     def export_backup(self, path: str | Path) -> None:
-        Path(path).write_text(json.dumps(self.data, ensure_ascii=False, indent=1), encoding="utf-8")
+        target = Path(path)
+        if target.resolve() in (self.path.resolve(), self.read_path.resolve()):
+            raise ValueError("请另选备份文件，不能覆盖正在使用的学习记录。")
+        _write_atomic(target, _encode(self.data))
+
+    def _replace_progress(self, data: dict, action: str) -> None:
+        if self.backup_failed or (self.load_error and not (action == "import" and self.broken_copy)):
+            raise OSError(self.load_error or self.save_error)
+        target = self.path.with_name(f"progress_before_{action}.json")
+        _backup(target, _encode(self.data))
+        self._write(data, restoring=action == "import")
+        self.data = data
+        self.load_error = ""
+        self.broken_copy = None
 
     def import_backup(self, path: str | Path) -> None:
-        payload = json.loads(Path(path).read_text(encoding="utf-8"))
-        self.data = self._load_from_payload(payload)
+        payload = json.loads(Path(path).read_bytes())
+        data = self._load_from_payload(payload)
+        self._replace_progress(data, "import")
 
     def reset(self, keep_imported: bool = True) -> None:
         imported_words = self.data.get("imported_words", []) if keep_imported else []
         imported_exams = self.data.get("imported_exams", []) if keep_imported else []
         settings = dict(self.data.get("settings", {}))
-        self.data = self._defaults()
-        self.data["settings"].update(settings)
-        self.data["imported_words"] = imported_words
-        self.data["imported_exams"] = imported_exams
-        self.save()
+        data = self._defaults()
+        data["settings"].update(settings)
+        data["imported_words"] = imported_words
+        data["imported_exams"] = imported_exams
+        self._replace_progress(data, "reset")

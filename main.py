@@ -62,6 +62,9 @@ class CET6App(tk.Tk):
         self._build_shell()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.navigate("home")
+        if self.store.save_failed:
+            messagebox.showwarning("学习记录需要检查", self.store.load_error or self.store.save_error,
+                                   parent=self)
 
     # ---------------- 数据 ----------------
     def _load_content(self) -> None:
@@ -217,7 +220,11 @@ class CET6App(tk.Tk):
                                             initialfile=f"cet6_backup_{datetime.now():%Y%m%d}.json",
                                             filetypes=[("JSON", "*.json")])
         if path:
-            self.store.export_backup(path)
+            try:
+                self.store.export_backup(path)
+            except (OSError, ValueError) as exc:
+                messagebox.showerror("备份失败", str(exc), parent=self)
+                return
             messagebox.showinfo("备份完成", "学习记录已备份。", parent=self)
 
     def open_data_folder(self) -> None:
@@ -265,6 +272,11 @@ class CET6App(tk.Tk):
 
     def _on_close(self) -> None:
         self.store.save()
+        if self.store.save_failed and not messagebox.askyesno(
+                "学习记录未保存", f"{self.store.save_error}\n\n"
+                "选择“否”可返回软件，另存备份。仍要退出并放弃未保存的进度吗？",
+                default="no", parent=self):
+            return
         self.destroy()
 
 

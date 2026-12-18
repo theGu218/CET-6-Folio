@@ -5,11 +5,10 @@ import csv
 import json
 import os
 import tkinter as tk
-from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from repositories.store import SCHEMA, user_data_dir
+from repositories.store import SCHEMA
 from ui import (AMBER, BG, CARD, GREEN, MUTED, PRIMARY, PRIMARY_SOFT, RED, STRIP, TEXT,
                 ScrollFrame, card, clear, tk_label)
 from views.base import BaseView
@@ -192,15 +191,18 @@ class SettingsView(BaseView):
         tk_label(box, "学习数据", 14, True).pack(anchor="w")
         tk_label(box, f"保存位置：{self.store.path}", 9, False, MUTED).pack(anchor="w", pady=(6, 2))
         default_dir = Path(os.environ.get("APPDATA", "")) / "CET6Coach"
-        if default_dir and self.store.path.parent != default_dir:
-            tk_label(box, f"（%APPDATA% 不可写，已自动改用这个可写目录）", 9, False, AMBER).pack(anchor="w")
+        if self.store.path.parent != default_dir:
+            tk_label(box, "当前使用便携目录或备用目录。", 9, False, AMBER).pack(anchor="w")
         if getattr(self.store, "save_failed", False):
-            tk_label(box, "当前记录无法写入磁盘，关闭软件后会丢失；请把软件放到有写入权限的目录再试。",
-                     9, False, RED).pack(anchor="w")
+            tk_label(box, self.store.load_error or self.store.save_error, 9, False, RED,
+                     wraplength=640).pack(anchor="w")
         migrated = self.store.data.get("meta", {}).get("migrated_from")
         note = f"数据版本：schema {SCHEMA}"
         if migrated:
-            note += f"（已从 v{migrated} 自动升级，旧文件已备份为 progress_v{migrated}_backup.json）"
+            note += f"（已从 v{migrated} 升级）"
+            backup = self.store.data["meta"].get("migration_backup")
+            if backup and not self.store.backup_failed:
+                note += f"  升级前备份文件为 {backup}"
         tk_label(box, note, 9, False, GREEN if migrated else MUTED).pack(anchor="w", pady=(0, 12))
         row = tk.Frame(box, bg=CARD)
         row.pack(fill="x")
@@ -211,12 +213,7 @@ class SettingsView(BaseView):
                    command=self._reset).pack(side="right")
 
     def _backup(self) -> None:
-        path = filedialog.asksaveasfilename(title="备份学习记录", defaultextension=".json",
-                                            initialfile=f"cet6_backup_{datetime.now():%Y%m%d}.json",
-                                            filetypes=[("JSON", "*.json")])
-        if path:
-            self.store.export_backup(path)
-            messagebox.showinfo("备份完成", "学习记录已备份。", parent=self.app)
+        self.app.backup_progress()
 
     def _restore(self) -> None:
         path = filedialog.askopenfilename(title="选择备份文件", filetypes=[("JSON", "*.json")])
@@ -226,7 +223,6 @@ class SettingsView(BaseView):
             return
         try:
             self.store.import_backup(path)
-            self.store.save()
             self.app.reload_content()
             messagebox.showinfo("已导入", "学习记录已恢复，页面会使用新的数据。", parent=self.app)
             self.app.navigate("home")
@@ -238,7 +234,11 @@ class SettingsView(BaseView):
                                    "确定删除全部词汇进度、错题、成绩、作文与翻译草稿吗？\n"
                                    "个人导入的词表和真题会保留。建议先备份。", parent=self.app):
             return
-        self.store.reset(keep_imported=True)
+        try:
+            self.store.reset(keep_imported=True)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("重置失败", str(exc), parent=self.app)
+            return
         self.app.reload_content()
         messagebox.showinfo("已重置", "学习记录已重置。", parent=self.app)
         self.app.navigate("home")

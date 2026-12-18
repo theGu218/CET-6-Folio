@@ -167,6 +167,25 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(store.data["schema"], SCHEMA)
         broken = list(self.path.parent.glob("progress_broken_*.json"))
         self.assertTrue(broken)
+        with self.assertRaises(ValueError):
+            store.export_backup(self.path)
+        valid = self.path.with_name("recovery.json")
+        valid.write_bytes(b'{"schema":4,"words":{"a":{"seen":10}}}')
+        store.import_backup(valid)
+        self.assertEqual(broken[0].read_bytes(), b"{not json")
+        self.assertEqual(ProgressStore(self.path).word_state("a")["seen"], 10)
+        self.assertFalse(store.save_failed)
+
+    def test_malformed_counts_do_not_replace_good_data(self):
+        store = ProgressStore(self.path)
+        bad = self.path.with_name("invalid.json")
+        for invalid in ({"activity": {"2026-12-10": {"minutes": "many"}}},
+                        {"settings": {"daily_words": "many"}},
+                        {"sessions": [{"score": 5, "total": "10"}]},
+                        {"words": {"a": {"next_review": []}}}):
+            bad.write_text(json.dumps({"words": {}, **invalid}), encoding="utf8")
+            with self.assertRaises(ValueError):
+                store.import_backup(bad)
 
     def test_backup_export_and_import(self):
         store = ProgressStore(self.path)
@@ -177,6 +196,90 @@ class StoreTests(unittest.TestCase):
         other = ProgressStore(other_path)
         other.import_backup(target)
         self.assertEqual(other.activity_today()["questions"], 3)
+        self.assertEqual(ProgressStore(other_path).activity_today()["questions"], 3)
+
+    def test_restore_and_reset_each_preserve_previous_progress(self):
+        store = ProgressStore(self.path)
+        store.touch("words", 7)
+        store.save()
+        incoming = self.path.with_name("incoming.json")
+        incoming.write_text(json.dumps({"schema": 4, "words": {"test": {"seen": 4}}}))
+        store.import_backup(incoming)
+        before, = self.path.parent.glob("progress_before_import*.json")
+        self.assertEqual(ProgressStore(before).activity_today()["words"], 7)
+        self.assertEqual(ProgressStore(self.path).word_state("test")["seen"], 4)
+        store.reset()
+        backup, = self.path.parent.glob("progress_before_reset*.json")
+        self.assertEqual(ProgressStore(backup).word_state("test")["seen"], 4)
+        self.assertEqual(ProgressStore(self.path).word_states(), {})
+
+    def test_invalid_import_never_changes_progress(self):
+        store = ProgressStore(self.path)
+        store.touch("words", 7)
+        store.save()
+        original = self.path.read_bytes()
+        incoming = self.path.with_name("invalid.json")
+        for bad in ([], {}, {"words": [], "schema": 4}, {"words": {}, "schema": 6},
+                    {"words": {"a": {"correct_days": "yesterday"}}},
+                    {"words": {"a": {"ease": "x"}}}, {"words": {}, "activity": {"day": []}},
+                    {"words": {}, "imported_words": [{}]}, {"words": {}, "settings": []}):
+            with self.subTest(payload=bad):
+                incoming.write_text(json.dumps(bad), encoding="utf8")
+                with self.assertRaises(ValueError):
+                    store.import_backup(incoming)
+                self.assertEqual(store.activity_today()["words"], 7)
+                self.assertEqual(self.path.read_bytes(), original)
+
+    def test_existing_different_backup_is_not_replaced(self):
+        backup = self.path.with_name("progress_v4_backup.json")
+        backup.write_bytes(b"first")
+        raw = b'{"schema":4, "words":{"a":{"seen":10}}}'
+        self.path.write_bytes(raw)
+        store = ProgressStore(self.path)
+        store.save()
+        self.assertEqual(backup.read_bytes(), b"first")
+        self.assertIn(raw, [p.read_bytes() for p in backup.parent.glob("progress_v4_backup*.json")])
+
+    def test_cannot_overwrite_unreadable_or_newer_data(self):
+        for raw in (b'{"schema":99,"words":{}}', b'{"words":', b'{"words":[]}'):
+            self.path.write_bytes(raw)
+            store = ProgressStore(self.path)
+            store.save()
+            self.assertTrue(store.save_failed)
+            self.assertEqual(self.path.read_bytes(), raw)
+        with patch.object(Path, "read_bytes", side_effect=PermissionError):
+            store = ProgressStore(self.path)
+            store.save()
+        self.assertEqual(self.path.read_bytes(), raw)
+
+    def test_failed_backup_blocks_migration_and_reset(self):
+        raw = b'{"schema":4,"words":{"a":{"seen":10}}}'
+        self.path.write_bytes(raw)
+        with patch("repositories.store._backup", side_effect=PermissionError):
+            store = ProgressStore(self.path)
+            self.assertTrue(store.backup_failed)
+            store.save()
+            self.assertTrue(store.save_failed)
+            self.assertEqual(self.path.read_bytes(), raw)
+        store = ProgressStore(self.path)
+        with patch("repositories.store._backup", side_effect=PermissionError):
+            with self.assertRaises(OSError):
+                store.reset()
+        self.assertEqual(store.word_state("a")["seen"], 10)
+        self.assertEqual(self.path.read_bytes(), raw)
+
+    def test_failed_replace_leaves_disk_and_memory_intact(self):
+        store = ProgressStore(self.path)
+        store.touch("words", 8)
+        store.save()
+        raw = self.path.read_bytes()
+        with patch("repositories.store._candidates", return_value=[]), patch.object(
+                Path, "replace", side_effect=PermissionError):
+            with self.assertRaises(OSError):
+                store.reset()
+        self.assertEqual(self.path.read_bytes(), raw)
+        self.assertEqual(store.activity_today()["words"], 8)
+        self.assertFalse(list(self.path.parent.glob("*.tmp")))
 
 
 if __name__ == "__main__":

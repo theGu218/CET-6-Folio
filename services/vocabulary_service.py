@@ -413,6 +413,7 @@ class VocabularyService:
     # ---------------- 统计 ----------------
     def summary(self) -> dict:
         today = date.today().isoformat()
+        activity = self.store.data["activity"].get(today, {})
         states = [self.state(item["word"]) for item in self.words]
         return {
             "total": len(self.words),
@@ -420,8 +421,8 @@ class VocabularyService:
             "learning": sum(1 for s in states if s.get("status") in ("学习中", "待巩固")),
             "due": len(self.due_words(today)),
             "wrong": sum(1 for s in states if s.get("needs_review") and not s["reduced"]),
-            "new_today": self.store.activity_today().get("new_words", 0),
-            "reviews_today": self.store.activity_today().get("reviews", 0),
+            "new_today": activity.get("new_words", 0),
+            "reviews_today": activity.get("reviews", 0),
         }
 
 

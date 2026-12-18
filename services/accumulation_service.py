@@ -47,12 +47,13 @@ class AccumulationService:
         self.store.remove_accumulation(item_id)
 
     def toggle_star(self, item_id: str) -> bool:
-        for item in self.store.accumulation():
-            if item.get("id") == item_id:
-                item["starred"] = not item.get("starred", False)
-                self.store.save()
-                return item["starred"]
-        return False
+        with self.store.lock:
+            for item in self.store.accumulation():
+                if item.get("id") == item_id:
+                    item["starred"] = not item.get("starred", False)
+                    self.store.save()
+                    return item["starred"]
+            return False
 
     def review_queue(self, limit: int = 20) -> list[dict]:
         items = [item for item in self.all_items() if item.get("starred")] or self.all_items()

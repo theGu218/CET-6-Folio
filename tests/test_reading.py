@@ -2,6 +2,8 @@
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+from copy import deepcopy
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from support import temp_dir
@@ -54,6 +56,17 @@ class ReadingServiceTests(unittest.TestCase):
         self.assertEqual(self.store.data["sessions"][-1]["category"], "仔细阅读")
         by_kind = self.service.accuracy_by_kind()
         self.assertTrue(by_kind["仔细阅读"][1] >= 5)
+
+    def test_submission_is_persisted_once_and_rolls_back_on_exception(self):
+        results = self.service.grade_cloze(self.exam["id"], {})
+        with patch.object(self.store, "_write", wraps=self.store._write) as write:
+            self.service.record(self.exam["id"], "cloze", results, 30)
+            self.assertEqual(write.call_count, 1)
+        previous = deepcopy(self.store.data)
+        with self.assertRaises(KeyError):
+            self.service.record(self.exam["id"], "cloze", [results[0], {"correct": True}], 30)
+        self.assertEqual(self.store.data, previous)
+        self.assertEqual(ProgressStore(self.store.path).data, previous)
 
     def test_error_tags_count_in_reason_stats(self):
         results = self.service.grade_cloze(self.exam["id"], {})

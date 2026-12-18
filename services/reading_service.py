@@ -125,31 +125,31 @@ class ReadingService:
     # ---------------- 记录 ----------------
     def record(self, exam_id: str, kind: str, results: list[dict], seconds: int,
                mode: str = "learning", sub_id: str = "") -> None:
-        exam = self.exam(exam_id)
-        score = sum(1 for item in results if item["correct"])
-        total = len(results)
-        record = self.store.reading_record(exam_id)
-        bucket = record.setdefault(kind, {})
-        bucket["correct"] = score
-        bucket["total"] = total
-        bucket["seconds"] = seconds
-        bucket["mode"] = mode
-        bucket["finished"] = datetime.now().isoformat(timespec="seconds")
-        bucket["answers"] = {item["qid"]: item["chosen"] for item in results}
-        if kind == "careful" and sub_id:
-            record.setdefault("careful_detail", {})[sub_id] = {
-                "correct": score, "total": total, "finished": bucket["finished"],
-            }
-        record["attempts"] = record.get("attempts", 0) + 1
-        record["last"] = bucket["finished"]
-        for item in results:
-            self.store.record_answer(item["key"], item["prompt"], item["answer"], item["chosen"],
-                                     item["correct"], KIND_NAMES[kind],
-                                     exam_id=exam_id, qid=item.get("qid", ""))
-        title = f"{exam['label']} {KIND_NAMES[kind]}" + (f" {sub_id.split('-')[-1]}" if sub_id else "")
-        self.store.add_session(KIND_NAMES[kind], score, total, seconds, title,
-                               exam_id=exam_id, kind=kind)
-        self.store.save()
+        with self.store.batch():
+            exam = self.exam(exam_id)
+            score = sum(1 for item in results if item["correct"])
+            total = len(results)
+            record = self.store.reading_record(exam_id)
+            bucket = record.setdefault(kind, {})
+            bucket["correct"] = score
+            bucket["total"] = total
+            bucket["seconds"] = seconds
+            bucket["mode"] = mode
+            bucket["finished"] = datetime.now().isoformat(timespec="seconds")
+            bucket["answers"] = {item["qid"]: item["chosen"] for item in results}
+            if kind == "careful" and sub_id:
+                record.setdefault("careful_detail", {})[sub_id] = {
+                    "correct": score, "total": total, "finished": bucket["finished"],
+                }
+            record["attempts"] = record.get("attempts", 0) + 1
+            record["last"] = bucket["finished"]
+            for item in results:
+                self.store.record_answer(item["key"], item["prompt"], item["answer"], item["chosen"],
+                                         item["correct"], KIND_NAMES[kind],
+                                         exam_id=exam_id, qid=item.get("qid", ""))
+            title = f"{exam['label']} {KIND_NAMES[kind]}" + (f" {sub_id.split('-')[-1]}" if sub_id else "")
+            self.store.add_session(KIND_NAMES[kind], score, total, seconds, title,
+                                   exam_id=exam_id, kind=kind)
 
     def add_error_tag(self, key: str, reason: str) -> None:
         self.store.set_error_tag(key, reason)

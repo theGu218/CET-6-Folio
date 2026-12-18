@@ -324,72 +324,74 @@ class VocabularyService:
         return self._record(word, "know" if correct else "forget", on_date, mode, chosen)
 
     def _record(self, word, rating, on_date, mode, chosen):
-        item = self.item(word)
-        if not item or rating not in ("know", "fuzzy", "forget"):
-            raise ValueError("未知的单词或评定")
-        word = item["word"]
-        today = date.fromisoformat(on_date) if on_date else date.today()
-        day = today.isoformat()
-        # 旧存档的默认值含列表、字典，写入前必须隔离各词的历史。
-        state = deepcopy(self.state(word))
-        if state["reduced"]:
-            raise ValueError("已斩的单词请先恢复学习")
-        self._undo = _Undo(self.store.data, word, day)
-        first = not state["seen"]
-        first_today = state["last_seen"] != day
-        schedule(state, rating, today)
-        state["seen"] += 1
-        state["last_seen"] = day
-        state["last_rating"] = rating
-        state["last_result"] = rating == "know"
-        if mode != "recall":
-            stats = state["mode_stats"].setdefault(mode, {"correct": 0, "wrong": 0})
-            stats["correct" if rating == "know" else "wrong"] += 1
+        with self.store.lock:
+            item = self.item(word)
+            if not item or rating not in ("know", "fuzzy", "forget"):
+                raise ValueError("未知的单词或评定")
+            word = item["word"]
+            today = date.fromisoformat(on_date) if on_date else date.today()
+            day = today.isoformat()
+            # 旧存档的默认值含列表、字典，写入前必须隔离各词的历史。
+            state = deepcopy(self.state(word))
+            if state["reduced"]:
+                raise ValueError("已斩的单词请先恢复学习")
+            self._undo = _Undo(self.store.data, word, day)
+            first = not state["seen"]
+            first_today = state["last_seen"] != day
+            schedule(state, rating, today)
+            state["seen"] += 1
+            state["last_seen"] = day
+            state["last_rating"] = rating
+            state["last_result"] = rating == "know"
+            if mode != "recall":
+                stats = state["mode_stats"].setdefault(mode, {"correct": 0, "wrong": 0})
+                stats["correct" if rating == "know" else "wrong"] += 1
+                if rating == "know":
+                    state["stage"] = max(state["stage"], MODE_STAGE[mode])
+                if mode == "context":
+                    state["context_passed"] = rating == "know"
+                    if rating == "forget":
+                        state["stage"] = max(1, state["stage"] - 1)
+
             if rating == "know":
-                state["stage"] = max(state["stage"], MODE_STAGE[mode])
-            if mode == "context":
-                state["context_passed"] = rating == "know"
-                if rating == "forget":
-                    state["stage"] = max(1, state["stage"] - 1)
+                state["correct"] += 1
+            elif rating == "forget":
+                state["wrong_count"] += 1
+                state["last_wrong_answer"] = chosen
+                state["last_wrong"] = day
+                history = self.store.data["word_history"].setdefault(word, [])
+                history.append({"date": day, "mode": mode, "chosen": chosen})
+                self.store.data["word_history"][word] = history[-20:]
 
-        if rating == "know":
-            state["correct"] += 1
-        elif rating == "forget":
-            state["wrong_count"] += 1
-            state["last_wrong_answer"] = chosen
-            state["last_wrong"] = day
-            history = self.store.data["word_history"].setdefault(word, [])
-            history.append({"date": day, "mode": mode, "chosen": chosen})
-            self.store.data["word_history"][word] = history[-20:]
-
-        self.store.set_word_state(word, state)
-        activity = self.store.data["activity"].setdefault(
-            day, dict(minutes=0, words=0, questions=0, new_words=0, reviews=0))
-        activity["words"] = activity.get("words", 0) + 1
-        if first_today:
-            field = "new_words" if first else "reviews"
-            activity[field] = activity.get(field, 0) + 1
-        self.store.save()
-        return state
+            self.store.set_word_state(word, state)
+            activity = self.store.data["activity"].setdefault(
+                day, dict(minutes=0, words=0, questions=0, new_words=0, reviews=0))
+            activity["words"] = activity.get("words", 0) + 1
+            if first_today:
+                field = "new_words" if first else "reviews"
+                activity[field] = activity.get(field, 0) + 1
+            self.store.save()
+            return state
 
     def set_reduced(self, word: str, reduced: bool = True) -> None:
-        item = self.item(word)
-        if not item:
-            raise ValueError("未知的单词")
-        word = item["word"]
-        state = self.state(word)
-        if state["reduced"] == reduced:
-            return
-        self._undo = _Undo(self.store.data, word, None)
-        if reduced:
-            state["status_before_reduce"] = state["status"]
-            state["status"] = "已斩"
-        elif state["status"] == "已斩":
-            fallback = "待复习" if state["seen"] else "未学"
-            state["status"] = state.pop("status_before_reduce", fallback)
-        state["reduced"] = reduced
-        self.store.set_word_state(word, state)
-        self.store.save()
+        with self.store.lock:
+            item = self.item(word)
+            if not item:
+                raise ValueError("未知的单词")
+            word = item["word"]
+            state = self.state(word)
+            if state["reduced"] == reduced:
+                return
+            self._undo = _Undo(self.store.data, word, None)
+            if reduced:
+                state["status_before_reduce"] = state["status"]
+                state["status"] = "已斩"
+            elif state["status"] == "已斩":
+                fallback = "待复习" if state["seen"] else "未学"
+                state["status"] = state.pop("status_before_reduce", fallback)
+            state["reduced"] = reduced
+            self.store.set_word_state(word, state)
+            self.store.save()
 
     @property
     def undo_token(self) -> str | None:
@@ -398,11 +400,12 @@ class VocabularyService:
         return None
 
     def undo(self, token: str | None = None) -> None:
-        if not self.undo_token or (token is not None and token != self.undo_token):
-            raise ValueError("没有可撤销的操作，或已进行下一次评定")
-        self._undo.restore()
-        self._undo = None
-        self.store.save()
+        with self.store.lock:
+            if not self.undo_token or (token is not None and token != self.undo_token):
+                raise ValueError("没有可撤销的操作，或已进行下一次评定")
+            self._undo.restore()
+            self._undo = None
+            self.store.save()
 
     def toggle_star(self, word: str) -> bool:
         return self.store.toggle_star(word)

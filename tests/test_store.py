@@ -1,7 +1,9 @@
 """学习记录持久化：schema 迁移、备份、重置。"""
 import json
+import subprocess
 import sys
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -280,6 +282,93 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), raw)
         self.assertEqual(store.activity_today()["words"], 8)
         self.assertFalse(list(self.path.parent.glob("*.tmp")))
+
+    def test_stale_instance_cannot_replace_new_progress(self):
+        first = ProgressStore(self.path)
+        second = ProgressStore(self.path)
+        first.toggle_star("first")
+        second.toggle_star("second")
+        self.assertTrue(second.save_failed)
+        self.assertIn("已更新", second.save_error)
+        self.assertEqual(ProgressStore(self.path).data["starred"], ["first"])
+        with self.assertRaises(OSError):
+            second.reset()
+        backup = self.path.with_name("other-progress.json")
+        second.export_backup(backup)
+        self.assertEqual(ProgressStore(backup).data["starred"], ["second"])
+
+    def test_portable_progress_takes_priority_and_does_not_modify_appdata(self):
+        appdata = self.path.parent / "appdata"
+        portable = self.path.parent / "data"
+        fallback = self.path.parent / "fallback"
+        appdata.mkdir()
+        portable.mkdir()
+        old = appdata / "progress.json"
+        old.write_bytes(b'{"schema":4,"words":{"desktop":{"seen":5}}}')
+        self.path = portable / "progress.json"
+        self.path.write_bytes(b'{"schema":4,"words":{"portable":{"seen":3}}}')
+        with patch("repositories.store._candidates", return_value=[appdata, portable, fallback]), \
+                patch("repositories.store._DATA_DIR", None):
+            store = ProgressStore()
+            self.assertEqual(store.path, self.path)
+            self.assertEqual(store.word_state("portable")["seen"], 3)
+            store.save()
+        self.assertEqual(json.loads(old.read_bytes())["schema"], 4)
+        self.assertFalse((appdata / "progress_v4_backup.json").exists())
+
+    def test_stats_after_upgrading_reduced_and_mastered_words(self):
+        old = {"schema": 4, "words": {
+            "hidden": {"seen": 5, "reduced": True, "needs_review": True},
+            "recheck": {"seen": 8, "status": "已掌握", "next_review": "2020-01-01"},
+        }}
+        self.path.write_text(json.dumps(old), encoding="utf-8")
+        store = ProgressStore(self.path)
+        self.assertEqual(store.stats()["wrong_words"], 0)
+        self.assertEqual(store.stats()["due"], 1)
+        store.set_word_state("recheck", {"seen": 8, "status": "已掌握", "next_review": "2099-01-01"})
+        self.assertEqual(store.stats()["due"], 0)
+
+    def test_cross_process_lock_released_after_exit(self):
+        from repositories.store import _file_lock
+        script = """
+from repositories.store import ProgressStore
+from pathlib import Path
+import sys
+store = ProgressStore(Path(sys.argv[1]))
+store.toggle_star("child")
+print(int(store.save_failed))
+"""
+        def run_child():
+            return subprocess.check_output(
+                [sys.executable, "-B", "-c", script, str(self.path.resolve())],
+                cwd=Path(__file__).resolve().parents[1], timeout=10,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).strip()
+        with _file_lock(self.path):
+            self.assertEqual(run_child(), b"1")
+            self.assertFalse(self.path.exists())
+        self.assertEqual(run_child(), b"0")
+        self.assertTrue(ProgressStore(self.path).is_starred("child"))
+
+    def test_parallel_answers_and_activity_are_not_lost(self):
+        from services.vocabulary_service import VocabularyService
+        store = ProgressStore(self.path)
+        vocab = VocabularyService([{"word": "word"}], store)
+
+        def study(i):
+            if i % 2:
+                vocab.rate("word", "forget")
+            else:
+                store.record_answer("q", "prompt", "A", "B", False, "阅读")
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            list(pool.map(study, range(40)))
+        self.assertFalse(store.save_failed)
+        again = ProgressStore(self.path)
+        self.assertEqual(again.activity_today()["questions"], 20)
+        self.assertEqual(again.activity_today()["new_words"], 1)
+        self.assertEqual(again.word_state("word")["wrong_count"], 20)
+        self.assertEqual(again.data["wrong_questions"]["q"]["wrong_count"], 20)
+        self.assertEqual(again.data, store.data)
 
 
 if __name__ == "__main__":

@@ -16,8 +16,11 @@ import json
 import os
 import sys
 import tempfile
+import threading
+from contextlib import contextmanager
 from copy import deepcopy
 from datetime import date, datetime, timedelta
+from functools import wraps
 from pathlib import Path
 
 APP_NAME = "CET6Coach"
@@ -96,6 +99,32 @@ def now_str() -> str:
 
 def _encode(data: dict) -> bytes:
     return json.dumps(data, ensure_ascii=False, indent=1, allow_nan=False).encode("utf-8")
+
+
+@contextmanager
+def _file_lock(path: Path):
+    """锁定独立文件，原子替换存档时锁仍然有效。句柄关闭后系统自动释放。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.with_name(path.name + ".lock").open("a+b") as handle:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise OSError("另一个窗口正在保存记录，请稍后重试。") from exc
+        yield
+
+
+def _locked(method):
+    @wraps(method)
+    def call(self, *args, **kwargs):
+        with self.lock:
+            return method(self, *args, **kwargs)
+    return call
 
 
 def _write_atomic(path: Path, payload: bytes) -> None:
@@ -188,6 +217,9 @@ def _normalize_word(state: dict | None) -> dict:
 
 class ProgressStore:
     def __init__(self, path: Path | None = None):
+        self.lock = threading.RLock()
+        self._batching = False
+        self._disk_bytes = None
         self.path = Path(path) if path else user_data_dir() / "progress.json"
         self.migrated_from = 0
         self.backup_failed = False
@@ -242,6 +274,8 @@ class ProgressStore:
             self.load_error = f"无法读取学习记录，已禁止覆盖原文件。{exc}"
             self.save_failed = True
             return self._defaults()
+        if self.read_path == self.path:
+            self._disk_bytes = raw
         try:
             saved = json.loads(raw)
             data = self._load_from_payload(saved)
@@ -335,12 +369,41 @@ class ProgressStore:
     def _write(self, data: dict, *, restoring: bool = False) -> None:
         if self.backup_failed or (self.load_error and not (restoring and self.broken_copy)):
             raise OSError(self.load_error or self.save_error)
-        _write_atomic(self.path, _encode(data))
+        payload = _encode(data)
+        with _file_lock(self.path):
+            try:
+                current = self.path.read_bytes()
+            except FileNotFoundError:
+                current = None
+            if current != self._disk_bytes:
+                raise OSError("磁盘上的学习记录已更新，已停止覆盖。请先另存备份，再重新打开软件。")
+            _write_atomic(self.path, payload)
+            self._disk_bytes = payload
         self.save_failed = False
         self.save_error = ""
 
+    @contextmanager
+    def batch(self):
+        """同一次交卷的多道题一起落盘，中途异常时撤回整次修改。"""
+        with self.lock:
+            if self._batching:
+                raise RuntimeError("不能重复开启批量保存")
+            original = deepcopy(self.data)
+            self._batching = True
+            try:
+                yield
+            except Exception:
+                self.data = original
+                raise
+            finally:
+                self._batching = False
+            self.save()
+
+    @_locked
     def save(self) -> None:
         """写入失败保留内存进度，避免把记录写入另一个已有存档的目录。"""
+        if self._batching:
+            return
         try:
             self._write(self.data)
         except OSError as exc:
@@ -352,14 +415,17 @@ class ProgressStore:
     def settings(self) -> dict:
         return self.data["settings"]
 
+    @_locked
     def update_settings(self, **kwargs) -> None:
         self.data["settings"].update(kwargs)
         self.save()
 
+    @_locked
     def activity_today(self) -> dict:
         return self.data["activity"].setdefault(
             today_str(), {"minutes": 0, "words": 0, "questions": 0, "new_words": 0, "reviews": 0})
 
+    @_locked
     def touch(self, field: str, amount: int = 1) -> None:
         bucket = self.activity_today()
         bucket[field] = bucket.get(field, 0) + amount
@@ -404,12 +470,14 @@ class ProgressStore:
     def word_state(self, word: str) -> dict:
         return dict(_normalize_word(self.data["words"].get(word)))
 
+    @_locked
     def set_word_state(self, word: str, state: dict) -> None:
         self.data["words"][word] = _normalize_word(state)
 
     def word_states(self) -> dict:
         return self.data["words"]
 
+    @_locked
     def toggle_star(self, word: str) -> bool:
         starred = self.data.setdefault("starred", [])
         if word in starred:
@@ -424,14 +492,17 @@ class ProgressStore:
         return word in self.data.get("starred", [])
 
     # ---------------- 阅读 ----------------
+    @_locked
     def reading_record(self, exam_id: str) -> dict:
         return self.data["reading"].setdefault(
             exam_id, {"attempts": 0, "last": "", "cloze": {}, "matching": {}, "careful": {}, "best": {}})
 
+    @_locked
     def save_reading_record(self, exam_id: str, record: dict) -> None:
         self.data["reading"][exam_id] = record
         self.save()
 
+    @_locked
     def record_answer(self, question_key: str, prompt: str, answer: str, chosen: str,
                       correct: bool, category: str, *, exam_id: str = "", qid: str = "") -> None:
         wrong = self.data["wrong_questions"]
@@ -447,6 +518,7 @@ class ProgressStore:
         self.touch("questions")
         self.save()
 
+    @_locked
     def set_error_tag(self, question_key: str, tag: str) -> None:
         self.data["error_tags"][question_key] = tag
         self.save()
@@ -454,6 +526,7 @@ class ProgressStore:
     def error_tag(self, question_key: str) -> str:
         return self.data["error_tags"].get(question_key, "")
 
+    @_locked
     def add_session(self, category: str, score: int, total: int, seconds: int, title: str,
                     exam_id: str = "", kind: str = "") -> None:
         self.data["sessions"].append({
@@ -473,6 +546,7 @@ class ProgressStore:
         bucket = self.data["writings"] if kind == "writing" else self.data["translations"]
         return bucket.get(item_id, {})
 
+    @_locked
     def save_composition(self, kind: str, item_id: str, text: str) -> None:
         bucket = self.data["writings"] if kind == "writing" else self.data["translations"]
         bucket[item_id] = {"text": text, "updated": now_str(), "words": len(text.split())}
@@ -482,6 +556,7 @@ class ProgressStore:
     def accumulation(self) -> list[dict]:
         return self.data["accumulation"]
 
+    @_locked
     def add_accumulation(self, item: dict) -> str:
         item = dict(item)
         item.setdefault("id", f"note-{datetime.now():%Y%m%d%H%M%S%f}")
@@ -493,6 +568,7 @@ class ProgressStore:
         self.save()
         return item["id"]
 
+    @_locked
     def update_accumulation(self, item_id: str, **fields) -> None:
         for item in self.data["accumulation"]:
             if item.get("id") == item_id:
@@ -500,19 +576,21 @@ class ProgressStore:
                 break
         self.save()
 
+    @_locked
     def remove_accumulation(self, item_id: str) -> None:
         self.data["accumulation"] = [x for x in self.data["accumulation"] if x.get("id") != item_id]
         self.save()
 
     # ---------------- 统计 ----------------
+    @_locked
     def stats(self) -> dict:
         words = self.data["words"]
         mastered = sum(1 for state in words.values() if state.get("status") == "已掌握")
         learning = sum(1 for state in words.values() if state.get("status") in ("学习中", "待复习"))
-        due = sum(1 for state in words.values()
-                  if state.get("seen") and state.get("next_review", "") <= today_str()
-                  and state.get("status") != "已掌握")
-        wrong_words = sum(1 for state in words.values() if state.get("needs_review"))
+        today = today_str()
+        due = sum(1 for state in words.values() if state["seen"] and not state["reduced"]
+                  and state["next_review"] <= today)
+        wrong_words = sum(1 for state in words.values() if state["needs_review"] and not state["reduced"])
         sessions = self.data["sessions"]
         scored = [s for s in sessions if s.get("total")]
         average = round(sum(s["score"] / s["total"] for s in scored) / len(scored) * 100) if scored else 0
@@ -531,6 +609,7 @@ class ProgressStore:
         }
 
     # ---------------- 备份 / 重置 ----------------
+    @_locked
     def export_backup(self, path: str | Path) -> None:
         target = Path(path)
         if target.resolve() in (self.path.resolve(), self.read_path.resolve()):
@@ -547,11 +626,13 @@ class ProgressStore:
         self.load_error = ""
         self.broken_copy = None
 
+    @_locked
     def import_backup(self, path: str | Path) -> None:
         payload = json.loads(Path(path).read_bytes())
         data = self._load_from_payload(payload)
         self._replace_progress(data, "import")
 
+    @_locked
     def reset(self, keep_imported: bool = True) -> None:
         imported_words = self.data.get("imported_words", []) if keep_imported else []
         imported_exams = self.data.get("imported_exams", []) if keep_imported else []

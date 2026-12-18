@@ -3,6 +3,7 @@ docs/HANDOFF.md
 
 # 打包产物 / 二进制
 dist/
+frontend/node_modules/
 build/
 *.spec.bak
 

@@ -203,6 +203,67 @@ class VocabularyServiceTests(unittest.TestCase):
             first_words.add(picked[0]["word"])
         self.assertGreater(len(first_words), 1)        # 不再固定按字母序出第一个
 
+    def test_daily_limits_survive_restarts_and_repeat_answers(self):
+        self.store.settings.update(daily_review_limit=1, daily_words=1)
+        for word in ("abandon", "abstract"):
+            self.store.set_word_state(word, {"seen": 1, "next_review": "2020-01-01"})
+        due, new = self.service.daily_queue()
+        self.service.rate(due["word"], "know")
+        self.service.rate(due["word"], "know")
+        self.service.rate(new["word"], "know")
+        other = VocabularyService(WORDS, ProgressStore(self.store.path))
+        self.assertEqual(other.daily_queue(), [])
+        self.assertEqual(other.queue("new"), [])
+        self.assertEqual(other.queue("review"), [])
+        self.assertEqual(other.summary()["reviews_today"], 1)
+
+    def test_queue_modes_and_frequency_order(self):
+        words = [dict(item, exam_freq=i) for i, item in enumerate(WORDS)]
+        service = VocabularyService(words, self.store)
+        self.store.settings.update(new_word_order="exam_freq", daily_words=1)
+        self.assertEqual(service.queue("new"), [words[-1]])
+        service.rate("abandon", "forget")
+        service.toggle_star("abstract")
+        self.assertEqual(service.queue("wrong"), [words[0]])
+        self.assertEqual(service.queue("star"), [words[2]])
+        self.assertEqual(service.queue("daily"), [words[0]])
+        with self.assertRaises(ValueError):
+            service.queue("typo")
+
+    def test_duplicate_import_cannot_consume_two_slots(self):
+        service = VocabularyService(WORDS + [dict(WORDS[0], word="Abandon")], self.store)
+        self.assertEqual(len(service.daily_queue()), len(WORDS))
+        service.rate("ABANDON", "forget")
+        self.assertEqual(service.queue("review"), [WORDS[0]])
+
+    def test_session_spaces_out_missed_words(self):
+        words = [dict(word=f"test{i}", tier="高频核心") for i in range(12)]
+        for rating, low, high in (("forget", 2, 3), ("fuzzy", 5, 8)):
+            store = ProgressStore(Path(self.tmp.name) / f"{rating}.json")
+            session = VocabularyService(words, store).start_session("new", random.Random(7))
+            target = session.current
+            session.rate(rating)
+            gap = 0
+            while session.current != target:
+                session.rate("know")
+                gap += 1
+            self.assertTrue(low <= gap <= high)
+            session.rate("know")
+            self.assertFalse(store.word_state(target["word"])["needs_review"])
+
+    def test_last_word_cannot_loop_forever(self):
+        self.store.settings["daily_words"] = 1
+        session = self.service.start_session()
+        target = session.current
+        for _ in range(4):
+            self.assertEqual(session.current, target)
+            session.rate("forget")
+        self.assertIsNone(session.current)
+        self.assertEqual(self.service.queue("wrong"), [target])
+        self.assertEqual(self.store.activity_today()["new_words"], 1)
+        with self.assertRaises(ValueError):
+            session.rate("know")
+
     def test_zh_en_falls_back_when_prompt_leaks_answer(self):
         words = [{"word": "apparatus", "pos": "n.", "meaning": "器械，设备",
                   "short_meaning": "apparatus", "tier": "高频核心"}]

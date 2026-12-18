@@ -55,8 +55,10 @@ def schedule(state: dict, rating: str, today: date) -> None:
 
 class VocabularyService:
     def __init__(self, words: list[dict], store):
-        self.words = words
-        self.by_word = {word["word"].lower(): word for word in words}
+        self.by_word = {}
+        for item in words:
+            self.by_word.setdefault(item["word"].lower(), item)
+        self.words = list(self.by_word.values())
         self.store = store
 
     # ---------------- 状态 ----------------
@@ -88,7 +90,7 @@ class VocabularyService:
             state = self.state(item["word"])
             if not state.get("seen"):
                 continue
-            if state.get("reduced") and not state.get("needs_review"):
+            if state.get("reduced"):
                 continue
             if (state.get("next_review") or today) <= today:
                 due.append(item)
@@ -105,8 +107,7 @@ class VocabularyService:
         return result
 
     def new_words(self, limit: int = 20, rng: random.Random | None = None) -> list[dict]:
-        """新词按层优先（高频核心 → 基础回顾 → 六级拓展），层内**随机**取，
-        避免总是按 abcd 字母序出题、让人能靠位置猜。"""
+        """先按词库分层，层内默认随机，也可按真题出现次数优先。"""
         if limit <= 0:
             return []
         rng = rng or random
@@ -121,6 +122,8 @@ class VocabularyService:
                     continue
                 pool.append(item)
             rng.shuffle(pool)
+            if self.store.settings.get("new_word_order") == "exam_freq":
+                pool.sort(key=lambda item: item.get("exam_freq", 0), reverse=True)
             for item in pool:
                 result.append(item)
                 if len(result) >= limit:
@@ -129,7 +132,8 @@ class VocabularyService:
 
     def wrong_words(self) -> list[dict]:
         """待强化错词：**最近答错**的排前面，其次按累计答错次数。"""
-        items = [item for item in self.words if self.state(item["word"]).get("needs_review")]
+        items = [item for item in self.words if self.state(item["word"]).get("needs_review")
+                 and not self.state(item["word"])["reduced"]]
 
         def sort_key(item: dict) -> tuple[str, int]:
             state = self.state(item["word"])
@@ -141,32 +145,38 @@ class VocabularyService:
         return [item for item in self.words if self.store.is_starred(item["word"])]
 
     def daily_queue(self) -> list[dict]:
-        """最近错词 → 更早的错词 → 到期旧词 → 打乱后的新词。
+        return self.queue("daily")
 
-        复习部分（错词 + 到期旧词）受「每日复习上限」限制（默认 60），新词按
-        「每日新词」单独配额，两者不叠成无上限的 100+ 题。
-        """
-        review_limit = int(self.store.settings.get("daily_review_limit", 60))
-        # 当天已经学过的新词要从配额里扣掉，否则学完 20 个又会推 20 个新的
-        new_limit = max(0, int(self.store.settings.get("daily_words", 20))
-                        - int(self.store.activity_today().get("new_words", 0)))
-        queue: list[dict] = []
-        seen: set[str] = set()
+    def queue(self, mode: str = "daily", rng: random.Random | None = None) -> list[dict]:
+        """按日扣减已学的不同词数。当天已评过的错词再练不另占额度。"""
+        if mode == "wrong":
+            return self.wrong_words()
+        if mode == "star":
+            return [item for item in self.starred_words() if not self.state(item["word"])["reduced"]]
+        if mode not in ("daily", "review", "new"):
+            raise ValueError("未知的学习队列")
+        today = date.today().isoformat()
+        activity = self.store.activity_today()
+        settings = self.store.settings
+        result = []
+        if mode != "new":
+            remaining = int(settings.get("daily_review_limit", 60)) - activity.get("reviews", 0)
+            due = self.due_words(today, rng)
+            # 稳定排序，强化词在前，各组仍按到期日排序、同日随机。
+            due.sort(key=lambda item: not self.state(item["word"])["needs_review"])
+            for item in due:
+                if self.state(item["word"])["last_seen"] != today:
+                    if remaining <= 0:
+                        continue
+                    remaining -= 1
+                result.append(item)
+        if mode != "review":
+            remaining = int(settings.get("daily_words", 20)) - activity.get("new_words", 0)
+            result.extend(self.new_words(remaining, rng))
+        return result
 
-        def push(items, cap: int | None = None) -> None:
-            for item in items:
-                if cap is not None and len(queue) >= cap:
-                    return
-                key = item["word"].lower()
-                if key in seen:
-                    continue
-                seen.add(key)
-                queue.append(item)
-
-        push(self.wrong_words(), cap=review_limit)
-        push(self.due_words(), cap=review_limit)
-        push(self.new_words(new_limit))
-        return queue
+    def start_session(self, mode: str = "daily", rng: random.Random | None = None) -> ReviewSession:
+        return ReviewSession(self, self.queue(mode, rng), rng or random)
 
     # ---------------- 出题 ----------------
     def make_question(self, item: dict, mode: str | None = None, rng: random.Random | None = None) -> dict:
@@ -352,7 +362,34 @@ class VocabularyService:
             "mastered": sum(1 for s in states if s.get("status") == "已掌握"),
             "learning": sum(1 for s in states if s.get("status") in ("学习中", "待巩固")),
             "due": len(self.due_words(today)),
-            "wrong": sum(1 for s in states if s.get("needs_review")),
+            "wrong": sum(1 for s in states if s.get("needs_review") and not s["reduced"]),
             "new_today": self.store.activity_today().get("new_words", 0),
             "reviews_today": self.store.activity_today().get("reviews", 0),
         }
+
+
+class ReviewSession:
+    """本轮待学词。重复次数只影响当前一轮，不改动跨天复习记录。"""
+
+    def __init__(self, service, items, rng):
+        self.service = service
+        self.pending = items
+        self.rng = rng
+        self.repeats: dict[str, int] = {}
+
+    @property
+    def current(self) -> dict | None:
+        return self.pending[0] if self.pending else None
+
+    def rate(self, rating: str) -> dict:
+        if not self.current:
+            raise ValueError("本轮已结束")
+        word = self.current["word"]
+        result = self.service.rate(word, rating)
+        item = self.pending.pop(0)
+        count = self.repeats.get(word, 0)
+        if rating != "know" and count < 3:
+            gap = self.rng.randint(2, 3) if rating == "forget" else self.rng.randint(5, 8)
+            self.pending.insert(gap, item)
+            self.repeats[word] = count + 1
+        return result

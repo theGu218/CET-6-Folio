@@ -5,11 +5,33 @@ import unittest
 from pathlib import Path
 
 import content
+from tools.fix_vocabulary import clean_word
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
 class ContentTests(unittest.TestCase):
+    def test_vocabulary_cleanup_is_stable(self):
+        words = content.vocabulary()
+        self.assertEqual(len(words), 2163)
+        for number, item in enumerate(words, 1):
+            self.assertEqual(item["id"], f"cet6-{number:04d}")
+            self.assertNotRegex(item["short_meaning"], r"\s|\d")
+            self.assertEqual(clean_word(item.copy()), item, item["word"])
+
+    def test_cleanup_preserves_senses_and_idioms(self):
+        cases = [
+            ("abolish", "n. v.", "废除，消除 废除，取消", "废除，消除，取消"),
+            ("abrupt", "adj.", "突然的，出其 不意的", "突然的，出其不意的"),
+            ("abstract", "adj. n.", "抽象的 摘要，概括", "抽象的；摘要，概括"),
+            ("species", "n.", "物种；种类", "物种；种类"),
+        ]
+        for word, pos, raw, expected in cases:
+            entry = clean_word(dict(word=word, pos=pos, meaning=raw + " ｜ in brief简而言之",
+                                    short_meaning=raw))
+            self.assertEqual(entry["short_meaning"], expected)
+            self.assertTrue(entry["meaning"].endswith(" ｜ in brief简而言之"))
+
     def test_vocabulary_layers_and_fields(self):
         words = content.vocabulary()
         self.assertGreaterEqual(len(words), 2000)

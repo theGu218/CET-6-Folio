@@ -82,12 +82,63 @@ class VocabularyServiceTests(unittest.TestCase):
         self.assertEqual(state["next_review"], expected)
         self.assertEqual(state["status"], "待复习")
 
-    def test_mastery_needs_multiple_days_and_context(self):
+    def test_mastery_is_independent_of_examples(self):
+        for word in ("abuse", "abandon"):
+            day = "2026-12-01"
+            for count, interval in enumerate((1, 2, 4, 11, 31, 60, 60), 1):
+                state = self.service.record(word, "en_zh", True, "", on_date=day)
+                self.assertEqual(state["status"], "已掌握" if count >= 5 else "待复习")
+                self.assertEqual((state["interval"], state["reps"]), (interval, count))
+                day = (date.fromisoformat(day) + timedelta(days=interval)).isoformat()
+                self.assertEqual(state["next_review"], day)
+            self.assertEqual(state["ease"], 3.0)
+
+    def test_same_day_cannot_accelerate_mastery(self):
         # 同一天连续答对：不能掌握
         for _ in range(5):
             self.service.record("abuse", "en_zh", True, "滥用")
         self.assertNotEqual(self.store.word_state("abuse")["status"], "已掌握")
         self.assertFalse(self.store.word_state("abuse")["context_passed"])
+        self.assertEqual(self.store.word_state("abuse")["successful_reviews"], 1)
+        self.assertEqual(self.store.activity_today()["new_words"], 1)
+        self.assertEqual(self.store.activity_today()["reviews"], 0)
+
+    def test_rating_and_choices_share_one_schedule(self):
+        today = date.today()
+        tomorrow = (today + timedelta(days=1)).isoformat()
+        self.service.rate("abuse", "know")
+        result = self.service.record("abuse", "zh_en", True, "abuse")
+        self.assertEqual((result["reps"], result["next_review"]), (1, tomorrow))
+        result = self.service.rate("abuse", "forget")
+        self.assertEqual((result["reps"], result["lapses"], result["needs_review"]), (0, 1, True))
+        self.assertEqual(result["next_review"], today.isoformat())
+        result = self.service.rate("abuse", "know")
+        self.assertFalse(result["needs_review"])
+        self.assertEqual((result["interval"], result["reps"], result["next_review"]), (1, 0, tomorrow))
+        self.assertEqual(result["wrong_count"], 1)
+        self.assertEqual(self.store.word_state("abandon")["correct_days"], [])
+        self.assertEqual(self.store.word_state("abandon")["mode_stats"], {})
+
+    def test_fuzzy_brings_review_forward_without_erasing_history(self):
+        self.store.set_word_state("abuse", dict(seen=9, interval=30, reps=5, ease=2.6,
+                                               status="已掌握", correct_days=["2026-10-05"]))
+        result = self.service.rate("abuse", "fuzzy", on_date="2026-12-31")
+        self.assertEqual((result["interval"], result["next_review"]), (18, "2027-01-01"))
+        self.assertEqual(result["status"], "学习中")
+        self.assertEqual(result["correct_days"], ["2026-10-05"])
+        self.assertAlmostEqual(result["ease"], 2.45)
+        self.assertEqual(self.service.rate("abuse", "know", on_date="2026-12-31")["interval"], 18)
+        for _ in range(8):
+            result = self.service.rate("abuse", "forget", on_date="2027-01-01")
+        self.assertEqual(result["ease"], 1.3)
+
+    def test_invalid_rating_is_not_recorded(self):
+        before = json.dumps(self.store.data)
+        with self.assertRaises(ValueError):
+            self.service.rate("abuse", "maybe")
+        with self.assertRaises(ValueError):
+            self.service.rate("not-in-dictionary", "know")
+        self.assertEqual(json.dumps(self.store.data), before)
 
     def test_wrong_answer_enters_review_same_day_and_keeps_history(self):
         self.service.record("abstract", "zh_en", False, "abstract")

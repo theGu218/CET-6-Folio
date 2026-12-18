@@ -1,23 +1,56 @@
-"""词汇复习业务规则（重构设计方案 §5）。
-
-核心原则：
-- 掌握不能靠一次“认识”，需要在不同学习日多次检测 + 语境检测；
-- 初期间隔 1、2、4、7、15、30 天，按答题表现调整；
-- 答错不清零历史，进入“待巩固”并当天重新到期；
-- 三种题型按阶段解锁：英译汉 → 汉译英 → 语境选择。
-"""
+"""自评和选择题共用复习进度。相同学习日只推进一次，例句不影响掌握。"""
 from __future__ import annotations
 
 import random
 import re
+from copy import deepcopy
 from datetime import date, timedelta
 
 MODES = ("en_zh", "zh_en", "context")
 MODE_NAMES = {"en_zh": "英译汉", "zh_en": "汉译英", "context": "语境选择"}
 MODE_STAGE = {"en_zh": 1, "zh_en": 2, "context": 3}
 INTERVALS = (1, 2, 4, 7, 15, 30)
-MASTERED_INTERVAL = 30
 TIER_ORDER = ("高频核心", "基础回顾", "六级拓展")
+
+
+def schedule(state: dict, rating: str, today: date) -> None:
+    """更新一个词的复习安排。只在第一次跨日认出时延长间隔。"""
+    day = today.isoformat()
+    days = state["correct_days"]
+    # 兼容旧版的复习记录，不预先改写整份存档。
+    previous = min(state["successful_reviews"], len(days))
+    if state["status"] == "已掌握":
+        previous = max(5, previous)
+    reps = state.setdefault("reps", previous)
+    interval = state.setdefault("interval", INTERVALS[min(previous, len(INTERVALS)) - 1] if previous else 0)
+    ease = state.setdefault("ease", 2.5)
+    state.setdefault("lapses", state["wrong_count"])
+    if rating == "forget":
+        state.update(status="学习中", reps=0, interval=1, needs_review=True,
+                     ease=max(1.3, round(ease - 0.25, 2)), next_review=day)
+        state["lapses"] += 1
+        return
+    tomorrow = (today + timedelta(days=1)).isoformat()
+    if rating == "fuzzy":
+        state.update(status="学习中", interval=max(1, round(interval * 0.6)),
+                     ease=max(1.3, round(ease - 0.15, 2)), next_review=tomorrow)
+        return
+
+    state["needs_review"] = False
+    if state["last_seen"] == day or day in days:
+        if state.get("last_rating") in ("forget", "fuzzy") or state["next_review"] <= day:
+            state.update(status="待复习", next_review=tomorrow)
+        return
+    days.append(day)
+    reps += 1
+    interval = INTERVALS[reps - 1] if reps <= 3 else min(60, round(interval * ease))
+    state.update(reps=reps, interval=interval, ease=min(3.0, round(ease + 0.08, 2)),
+                 next_review=(today + timedelta(days=interval)).isoformat())
+    state["successful_reviews"] += 1
+    mastered = len(days) >= 3 and reps >= 4 and interval >= 15
+    state["status"] = "已掌握" if mastered else "待复习"
+    if mastered:
+        state["stage"] = 4
 
 
 class VocabularyService:
@@ -243,57 +276,61 @@ class VocabularyService:
         return picked
 
     # ---------------- 记录答题 ----------------
+    def rate(self, word: str, rating: str, on_date: str | None = None) -> dict:
+        """回忆自评。保留独立的选择题统计。"""
+        return self._record(word, rating, on_date, "recall", "")
+
     def record(self, word: str, mode: str, correct: bool, chosen: str,
                on_date: str | None = None) -> dict:
-        today = on_date or date.today().isoformat()
-        state = self.state(word)
-        first = not state.get("seen")
-        state["seen"] = state.get("seen", 0) + 1
-        state["last_seen"] = today
-        state["last_result"] = correct
-        stats = state.setdefault("mode_stats", {}).setdefault(mode, {"correct": 0, "wrong": 0})
-        stats["correct" if correct else "wrong"] += 1
+        if mode not in MODE_STAGE:
+            raise ValueError("未知的选择题模式")
+        return self._record(word, "know" if correct else "forget", on_date, mode, chosen)
 
-        if correct:
-            state["correct"] = state.get("correct", 0) + 1
-            days = state.setdefault("correct_days", [])
-            if today not in days:
-                days.append(today)
-            expected = MODE_STAGE[mode]
-            state["stage"] = max(state.get("stage", 0), expected)
-            state["successful_reviews"] = state.get("successful_reviews", 0) + 1
-            # 答对即退出错词队列：之前只统计不改标记，导致旧错词答对十遍仍天天出现
-            state["needs_review"] = False
+    def _record(self, word, rating, on_date, mode, chosen):
+        item = self.item(word)
+        if not item or rating not in ("know", "fuzzy", "forget"):
+            raise ValueError("未知的单词或评定")
+        word = item["word"]
+        today = date.fromisoformat(on_date) if on_date else date.today()
+        day = today.isoformat()
+        # 旧存档的默认值含列表、字典，写入前必须隔离各词的历史。
+        state = deepcopy(self.state(word))
+        if state["reduced"]:
+            raise ValueError("已斩的单词请先恢复学习")
+        first = not state["seen"]
+        first_today = state["last_seen"] != day
+        schedule(state, rating, today)
+        state["seen"] += 1
+        state["last_seen"] = day
+        state["last_rating"] = rating
+        state["last_result"] = rating == "know"
+        if mode != "recall":
+            stats = state["mode_stats"].setdefault(mode, {"correct": 0, "wrong": 0})
+            stats["correct" if rating == "know" else "wrong"] += 1
+            if rating == "know":
+                state["stage"] = max(state["stage"], MODE_STAGE[mode])
             if mode == "context":
-                state["context_passed"] = True
-            mastered = (state.get("context_passed") and len(days) >= 3
-                        and state.get("correct", 0) >= 4 and state.get("stage", 0) >= 3)
-            if mastered:
-                state["status"] = "已掌握"
-                state["stage"] = 4
-                state["needs_review"] = False
-                interval = MASTERED_INTERVAL
-            else:
-                state["status"] = "待复习"
-                interval = INTERVALS[min(state["successful_reviews"] - 1, len(INTERVALS) - 1)]
-            state["next_review"] = (date.fromisoformat(today) + timedelta(days=interval)).isoformat()
-        else:
-            state["wrong_count"] = state.get("wrong_count", 0) + 1
+                state["context_passed"] = rating == "know"
+                if rating == "forget":
+                    state["stage"] = max(1, state["stage"] - 1)
+
+        if rating == "know":
+            state["correct"] += 1
+        elif rating == "forget":
+            state["wrong_count"] += 1
             state["last_wrong_answer"] = chosen
-            state["last_wrong"] = today
-            state["needs_review"] = True
-            state["status"] = "待巩固" if state.get("correct", 0) else "学习中"
-            if mode == "context":
-                state["stage"] = max(1, state.get("stage", 1) - 1)
-                state["context_passed"] = False
-            state["next_review"] = today
-            history = self.store.data.setdefault("word_history", {}).setdefault(word, [])
-            history.append({"date": today, "mode": mode, "chosen": chosen})
+            state["last_wrong"] = day
+            history = self.store.data["word_history"].setdefault(word, [])
+            history.append({"date": day, "mode": mode, "chosen": chosen})
             self.store.data["word_history"][word] = history[-20:]
 
         self.store.set_word_state(word, state)
-        self.store.touch("words")
-        self.store.touch("new_words" if first else "reviews")
+        activity = self.store.data["activity"].setdefault(
+            day, dict(minutes=0, words=0, questions=0, new_words=0, reviews=0))
+        activity["words"] = activity.get("words", 0) + 1
+        if first_today:
+            field = "new_words" if first else "reviews"
+            activity[field] = activity.get(field, 0) + 1
         self.store.save()
         return state
 

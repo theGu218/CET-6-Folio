@@ -18,14 +18,9 @@ def schedule(state: dict, rating: str, today: date) -> None:
     """更新一个词的复习安排。只在第一次跨日认出时延长间隔。"""
     day = today.isoformat()
     days = state["correct_days"]
-    # 兼容旧版的复习记录，不预先改写整份存档。
-    previous = min(state["successful_reviews"], len(days))
-    if state["status"] == "已掌握":
-        previous = max(5, previous)
-    reps = state.setdefault("reps", previous)
-    interval = state.setdefault("interval", INTERVALS[min(previous, len(INTERVALS)) - 1] if previous else 0)
-    ease = state.setdefault("ease", 2.5)
-    state.setdefault("lapses", state["wrong_count"])
+    reps = state["reps"]
+    interval = state["interval"]
+    ease = state["ease"]
     if rating == "forget":
         state.update(status="学习中", reps=0, interval=1, needs_review=True,
                      ease=max(1.3, round(ease - 0.25, 2)), next_review=day)

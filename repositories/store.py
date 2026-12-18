@@ -15,11 +15,17 @@ from __future__ import annotations
 import json
 import os
 import sys
+from copy import deepcopy
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
 APP_NAME = "CET6Coach"
-SCHEMA = 4
+SCHEMA = 5
+LEGACY_KEYS = {
+    "word_status": "words", "starred_words": "starred", "reading_error_tags": "error_tags",
+    "reading_completed": "reading", "writing": "writings", "translation": "translations",
+}
+LEGACY_INTERVALS = (0, 1, 2, 4, 7, 15, 30)
 
 
 def resource_path(name: str) -> Path:
@@ -85,7 +91,7 @@ def now_str() -> str:
 
 
 EMPTY_WORD_STATE = {
-    "status": "未学",          # 未学 / 学习中 / 待复习 / 已掌握
+    "status": "未学",          # 未学 / 学习中 / 待复习 / 已掌握 / 已斩
     "stage": 0,                # 0 未学 1 认识词义 2 主动回忆 3 语境运用 4 已掌握
     "seen": 0,
     "correct": 0,
@@ -104,18 +110,36 @@ EMPTY_WORD_STATE = {
 
 
 def _normalize_word(state: dict | None) -> dict:
-    """把老版本（level / needs_review / 无 stage）的词汇状态补齐成 v3。"""
-    merged = dict(EMPTY_WORD_STATE)
-    merged.update({k: v for k, v in (state or {}).items() if v is not None})
+    """补齐旧进度，不覆盖已采用新算法的词条。"""
+    merged = dict(EMPTY_WORD_STATE, correct_days=[], mode_stats={})
+    merged.update({k: deepcopy(v) for k, v in (state or {}).items() if v is not None})
     if "level" in (state or {}):
         level = int(state.get("level") or 0)
         merged["stage"] = {0: 0, 1: 1, 2: 2}.get(level, 3 if level < 5 else 4)
         merged["status"] = merged.get("status") if merged.get("status") not in (None, "", "未学") else (
             "已掌握" if level >= 5 else ("待复习" if level >= 3 else ("学习中" if level else "未学")))
         merged["successful_reviews"] = max(int(merged.get("successful_reviews") or 0), level)
+        if level and not merged["seen"]:
+            merged["seen"] = level
         del merged["level"]
     if merged["needs_review"] and merged["status"] == "未学":
         merged["status"] = "学习中"
+    if merged["status"] == "待巩固":
+        merged["status"] = "学习中"
+    if merged["reduced"] and merged["status"] != "已斩":
+        merged["status_before_reduce"] = merged["status"]
+        merged["status"] = "已斩"
+    # 同一天多次答对不能推高间隔。旧版已掌握的词保持长间隔复习。
+    previous = min(merged["successful_reviews"], len(set(merged["correct_days"])))
+    if merged["needs_review"] or merged["last_result"] is False:
+        previous = 0
+    elif merged.get("status_before_reduce", merged["status"]) == "已掌握":
+        previous = max(5, previous)
+    merged.setdefault("reps", previous)
+    merged.setdefault("interval", LEGACY_INTERVALS[min(previous, len(LEGACY_INTERVALS) - 1)])
+    merged.setdefault("lapses", merged["wrong_count"])
+    merged.setdefault("ease", 2.5)
+    merged.setdefault("last_rating", {True: "know", False: "forget"}.get(merged["last_result"]))
     return merged
 
 
@@ -141,6 +165,8 @@ class ProgressStore:
             "settings": {
                 "user_name": "同学",
                 "daily_words": 20,
+                "daily_review_limit": 60,
+                "new_word_order": "random",
                 "study_minutes": 75,
                 "reading_minutes": 35,
                 "new_word_mode": "三阶段",
@@ -167,7 +193,7 @@ class ProgressStore:
         if not source.exists():
             return data
         try:
-            raw = source.read_text(encoding="utf-8")
+            raw = source.read_bytes()
         except OSError:
             return data
         try:
@@ -181,16 +207,30 @@ class ProgressStore:
                 except OSError:
                     pass
             return data
-        version = int(saved.get("schema") or saved.get("version") or 1)
+        data = self._load_from_payload(saved)
+        version = int(saved.get("schema", saved.get("version", 1)))
         if version < SCHEMA:
             self.migrated_from = version
             backup = source.with_name(f"progress_v{version}_backup.json")
             if not backup.exists():
                 try:
-                    backup.write_text(raw, encoding="utf-8")
+                    backup.write_bytes(raw)
                 except OSError:
-                    # 受限环境：放弃备份但不阻断启动（旧文件仍在原处，不会被覆盖）
-                    self.backup_failed = True
+                    self.backup_failed = self.save_failed = True
+        return data
+
+    def _load_from_payload(self, saved: dict) -> dict:
+        """启动、导入共用迁移规则。新字段即使为空也以新字段为准。"""
+        if not isinstance(saved, dict) or not ("words" in saved or "word_status" in saved):
+            raise ValueError("这不是 CET6Coach 的学习记录备份文件。")
+        version = int(saved.get("schema", saved.get("version", 1)))
+        if not 1 <= version <= SCHEMA:
+            raise ValueError(f"不支持存档版本 v{version}，请检查软件版本。")
+        data = self._defaults()
+        saved = dict(saved)
+        for old, new in LEGACY_KEYS.items():
+            if old in saved:
+                saved.setdefault(new, saved.pop(old))
         for key, value in saved.items():
             if key in ("version", "schema"):
                 continue
@@ -198,37 +238,22 @@ class ProgressStore:
                 data["settings"].update(value)
             else:
                 data[key] = value
-        # v1/v2 → v3 字段改名：只在没有新字段时才用旧字段，
-        # 否则迁移过的文件里残留的旧键会覆盖掉更新的数据
-        if "word_status" in saved and not saved.get("words"):
-            data["words"] = saved["word_status"]
-        if "starred_words" in saved and not saved.get("starred"):
-            data["starred"] = saved["starred_words"]
-        if "reading_error_tags" in saved and not saved.get("error_tags"):
-            data["error_tags"] = saved["reading_error_tags"]
-        if "reading_completed" in saved and not saved.get("reading"):
-            data["reading"] = saved["reading_completed"]
-        for legacy_key in ("word_status", "starred_words", "reading_error_tags", "reading_completed"):
-            data.pop(legacy_key, None)
-        data["schema"] = SCHEMA
-        data["words"] = {word: _normalize_word(state) for word, state in (data.get("words") or {}).items()}
-        if version < 4:
-            # v3 及之前：答对后没清 needs_review，旧错词答对多少遍都永远留在复习队列里。
-            # 最近一次作答是“答对”的词按新规则不算待强化错词，这里一次性修正标记。
-            for state in data["words"].values():
-                if state.get("needs_review") and state.get("last_result") is True:
-                    state["needs_review"] = False
-        data["meta"] = {**data.get("meta", {}), "created": data.get("meta", {}).get("created", now_str())}
-        if self.migrated_from:
-            data["meta"]["migrated_from"] = self.migrated_from
-            data["meta"]["migrated_at"] = now_str()
+        data["words"] = {}
+        for word, raw in saved["words"].items():
+            state = dict(raw)
+            if version < 4 and state.get("last_result") is True:
+                state["needs_review"] = False
+            data["words"][word] = _normalize_word(state)
+        data["meta"].setdefault("created", now_str())
+        if version < SCHEMA:
+            data["meta"].update(migrated_from=version, migrated_at=now_str())
         return data
 
     def save(self) -> None:
         """保存；失败时自动换一个可写目录重试，仍失败则只标记不中断使用。"""
-        for legacy_key in ("word_status", "starred_words", "reading_error_tags",
-                           "reading_completed", "version"):
-            self.data.pop(legacy_key, None)
+        if self.backup_failed:
+            self.save_failed = True
+            return
         payload = json.dumps(self.data, ensure_ascii=False, indent=1)
         for attempt in (0, 1):
             try:
@@ -436,26 +461,7 @@ class ProgressStore:
 
     def import_backup(self, path: str | Path) -> None:
         payload = json.loads(Path(path).read_text(encoding="utf-8"))
-        if "words" not in payload and "word_status" not in payload:
-            raise ValueError("这不是 CET6Coach 的学习记录备份文件。")
         self.data = self._load_from_payload(payload)
-
-    def _load_from_payload(self, payload: dict) -> dict:
-        data = self._defaults()
-        for key, value in payload.items():
-            if key in ("version", "schema"):
-                continue
-            if key == "settings" and isinstance(value, dict):
-                data["settings"].update(value)
-            else:
-                data[key] = value
-        if "word_status" in payload:
-            data["words"] = payload["word_status"]
-        if "starred_words" in payload:
-            data["starred"] = payload["starred_words"]
-        data["schema"] = SCHEMA
-        data["words"] = {w: _normalize_word(s) for w, s in (data.get("words") or {}).items()}
-        return data
 
     def reset(self, keep_imported: bool = True) -> None:
         imported_words = self.data.get("imported_words", []) if keep_imported else []

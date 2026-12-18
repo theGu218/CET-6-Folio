@@ -54,8 +54,76 @@ class StoreTests(unittest.TestCase):
         self.assertGreaterEqual(state["stage"], 3)
         self.assertIn("abandon", store.data["starred"])
         self.assertEqual(store.data["error_tags"]["q1"], "定位错误")
+        self.assertEqual(store.composition("writing", "w1")["text"], "draft")
+        self.assertEqual(state["reps"], 0)
+        self.assertEqual(state["lapses"], 1)
         backup = self.path.with_name("progress_v2_backup.json")
         self.assertTrue(backup.exists())
+
+    def test_v4_upgrade_retains_history_and_existing_schedule(self):
+        old = {
+            "schema": 4, "settings": {"daily_words": 12, "daily_review_limit": 33},
+            "words": {
+                "alpha": {"status": "待复习", "seen": 7, "successful_reviews": 6,
+                          "correct_days": ["2026-02-01", "2026-02-04"], "wrong_count": 1,
+                          "next_review": "2026-02-10", "last_result": True},
+                "beta": {"seen": 9, "status": "已掌握", "next_review": "2026-03-01"},
+                "gamma": {"seen": 4, "status": "待巩固", "reduced": True, "needs_review": True},
+                "delta": {"seen": 3, "interval": 11, "reps": 4, "lapses": 2,
+                          "ease": 2.82, "last_rating": "fuzzy", "status": "学习中"},
+            },
+            "starred": ["alpha"], "reading": {"r": {"attempts": 1}},
+            "word_history": {"alpha": [{"chosen": "x"}]}, "wrong_questions": {"q": {"answer": "B"}},
+            "error_tags": {"q": "粗心"}, "sessions": [{"score": 2, "total": 3}],
+            "activity": {"2026-02-01": {"words": 5}}, "imported_words": [{"word": "custom"}],
+            "imported_exams": [{"id": "paper"}], "writings": {"w": {"text": "draft"}},
+            "translations": {"t": {"text": "译文"}}, "accumulation": [{"id": "note"}],
+            "extra": {"keep": True},
+        }
+        raw = json.dumps(old, ensure_ascii=False, indent=2).replace("\n", "\r\n").encode()
+        self.path.write_bytes(raw)
+        store = ProgressStore(self.path)
+        self.assertEqual(store.data["schema"], 5)
+        self.assertEqual(store.migrated_from, 4)
+        self.assertEqual(self.path.with_name("progress_v4_backup.json").read_bytes(), raw)
+        for key in old.keys() - {"words", "settings", "schema"}:
+            self.assertEqual(store.data[key], old[key], key)
+        self.assertEqual(store.settings["daily_review_limit"], 33)
+        a = store.word_state("alpha")
+        self.assertEqual((a["reps"], a["interval"], a["ease"], a["lapses"]), (2, 2, 2.5, 1))
+        self.assertEqual((a["next_review"], a["last_rating"]), ("2026-02-10", "know"))
+        self.assertEqual(store.word_state("beta")["status"], "已掌握")
+        self.assertEqual(store.word_state("gamma")["status"], "已斩")
+        for key, value in old["words"]["delta"].items():
+            self.assertEqual(store.word_state("delta")[key], value)
+        store.save()
+        reopened = ProgressStore(self.path)
+        self.assertEqual(reopened.migrated_from, 0)
+        self.assertEqual(reopened.data, store.data)
+
+    def test_import_and_startup_share_migration_even_for_empty_new_fields(self):
+        data = {"schema": 3, "word_status": {"stale": {"level": 1}},
+                "words": {"current": {"seen": 3, "needs_review": True, "last_result": True}},
+                "starred": [], "starred_words": ["stale"], "reading_error_tags": {"q": "粗心"}}
+        source = self.path.with_name("v3.json")
+        source.write_text(json.dumps(data), encoding="utf-8")
+        loaded = ProgressStore(source)
+        restored = ProgressStore(self.path)
+        restored.import_backup(source)
+        for store in (loaded, restored):
+            self.assertEqual(list(store.word_states()), ["current"])
+            self.assertFalse(store.word_state("current")["needs_review"])
+            self.assertEqual(store.data["starred"], [])
+            self.assertEqual(store.error_tag("q"), "粗心")
+            self.assertNotIn("word_status", store.data)
+
+    def test_word_values_are_independent(self):
+        store = ProgressStore(self.path)
+        first = store.word_state("a")
+        store.set_word_state("a", first)
+        first["correct_days"].append("2026-10-10")
+        self.assertEqual(store.word_state("a")["correct_days"], [])
+        self.assertEqual(store.word_state("b")["correct_days"], [])
 
     def test_activity_streak_and_stats(self):
         store = ProgressStore(self.path)

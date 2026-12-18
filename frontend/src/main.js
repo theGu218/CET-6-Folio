@@ -1,4 +1,5 @@
 import { createApp } from 'vue'
-import ConnectionCheck from './ConnectionCheck.vue'
+import App from './App.vue'
+import './style.css'
 
-createApp(ConnectionCheck).mount('#app')
+createApp(App).mount('#app')

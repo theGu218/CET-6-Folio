@@ -1,7 +1,7 @@
-async function getJson(path, request) {
+async function getJson(path, request, options = {}) {
   let response
   try {
-    response = await request(path, { signal: AbortSignal.timeout(8000), cache: 'no-store' })
+    response = await request(path, { ...options, signal: AbortSignal.timeout(8000), cache: 'no-store' })
   } catch {
     throw new Error('无法连接本地服务，请检查服务是否已启动。')
   }
@@ -11,6 +11,14 @@ async function getJson(path, request) {
   }
   if (!data) throw new Error('返回的数据格式有误。')
   return data
+}
+
+export function practice(revision, action, value = '', request = fetch) {
+  return getJson('/api/preview', request, action ? {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Coach': 'study' },
+    body: JSON.stringify({ revision, action, value }),
+  } : {})
 }
 
 export async function readOverview(request = fetch) {

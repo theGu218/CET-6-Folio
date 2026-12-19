@@ -1,5 +1,7 @@
 # 六级冲刺 · CET-6 Coach
 
+[![CI](https://github.com/theGu218/cet6-coach/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/theGu218/cet6-coach/actions/workflows/ci.yml)
+
 Windows 桌面版六级复习工具：**词汇间隔复习 + 真题阅读复盘 + 积累本 + 写作/翻译训练**。
 Python + Tkinter 开发，纯本地运行，不联网、不上传。
 
@@ -56,6 +58,10 @@ python main.py
 来源、许可与免责声明见 [THIRD_PARTY.md](THIRD_PARTY.md)。真题著作权归考试主办方，本软件仅用于个人学习。
 
 ## 开发
+
+每次分支推送或提交拉取请求时，[CI](https://github.com/theGu218/cet6-coach/actions/workflows/ci.yml) 会在 Windows 上运行 Ruff、Python 和桌面测试，在 Linux 上运行前端测试、生产构建与 Chrome 联调。浏览器测试使用独立的临时存档。也可在 Actions 页面手动触发。CI 不打包或发布 Release。
+
+新版的本地运行与测试步骤见 [前端开发说明](frontend/README.md)。
 
 ```powershell
 python -m unittest discover -s tests        # 运行测试

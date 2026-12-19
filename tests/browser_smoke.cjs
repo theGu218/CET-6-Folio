@@ -103,18 +103,43 @@ async function exercise(browser, url) {
 
 async function main() {
   const folder = await mkdtemp(join(tmpdir(), 'cet6-ci-'))
-  const server = spawn('python', ['-B', '-c', launcher, folder], {
+  const packaged = process.env.CET6_TEST_EXE
+  const server = packaged ? spawn(packaged, [], {
+    windowsHide: true, env: { ...process.env, APPDATA: folder, CET6COACH_NO_BROWSER: '1',
+      CET6COACH_PORT: process.env.CET6_TEST_PORT, CET6COACH_AUTOCLOSE: '60' },
+  }) : spawn('python', ['-B', '-c', launcher, folder], {
     stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true,
   })
   let browser
   try {
-    const [port] = await Promise.race([
+    const [port] = packaged ? [process.env.CET6_TEST_PORT] : await Promise.race([
       once(server.stdout, 'data'),
       once(server, 'exit').then(() => { throw Error('测试服务启动失败') }),
     ])
     const url = 'http://127.0.0.1:' + Number(port) + '/'
+    if (packaged) {
+      for (let retry = 0; ; retry++) {
+        try {
+          const response = await fetch(url + 'api/health')
+          assert.equal((await response.json()).desktop, true)
+          break
+        } catch (err) {
+          if (server.exitCode !== null || retry === 80) throw err
+          await new Promise(resolve => setTimeout(resolve, 200))
+        }
+      }
+    }
     browser = await chromium.launch({ channel: 'chrome' })
     await exercise(browser, url)
+    if (packaged) {
+      await browser.close()
+      await Promise.race([
+        once(server, 'exit'),
+        new Promise((_, reject) => setTimeout(() => reject(Error('关窗后未退出')), 18000).unref()),
+      ])
+      assert.equal(server.exitCode, 0)
+      console.log('关窗自动退出通过')
+    }
   } finally {
     if (server.exitCode === null) {
       const exited = once(server, 'exit')

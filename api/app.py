@@ -23,7 +23,10 @@ def create_app(store: ProgressStore, *, frontend_dir: Path | None = None) -> Fas
 
     @app.get("/api/health")
     def health():
-        return {"status": "ok", "schema": SCHEMA, "frontend_ready": ready}
+        info = {"status": "ok", "schema": SCHEMA, "frontend_ready": ready}
+        if getattr(app.state, "desktop", False):
+            info["desktop"] = True
+        return info
 
     @app.get("/api/dashboard")
     def dashboard(response: Response):

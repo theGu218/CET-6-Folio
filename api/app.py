@@ -19,9 +19,7 @@ def create_app(store: ProgressStore, *, frontend_dir: Path | None = None) -> Fas
     dist = frontend_dir if frontend_dir is not None else resource_path("frontend/dist")
     index, assets = dist / "index.html", dist / "assets"
     ready = index.is_file() and assets.is_dir()
-    vocab = VocabularyService(content.vocabulary() + store.data["imported_words"], store)
-    exams = content.reading() + [e for e in store.data["imported_exams"] if e.get("id")]
-    reading = ReadingService(exams, store)
+    words, papers = content.vocabulary(), content.reading()
 
     @app.get("/api/health")
     def health():
@@ -33,6 +31,9 @@ def create_app(store: ProgressStore, *, frontend_dir: Path | None = None) -> Fas
         with store.lock:
             if store.load_error:
                 raise HTTPException(503, "学习记录无法读取，原文件已保留。")
+            vocab = VocabularyService(words + store.data["imported_words"], store)
+            exams = papers + [e for e in store.data["imported_exams"] if e.get("id")]
+            reading = ReadingService(exams, store)
             today = today_str()
             activity = store.data["activity"].get(today, {})
             return {

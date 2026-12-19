@@ -1,4 +1,5 @@
 """仅由新版启动入口挂载。多窗口共用一轮练习，旧页面不能覆盖新进度。"""
+import json
 import random
 from datetime import date, timedelta
 from uuid import uuid4
@@ -206,6 +207,15 @@ class Practice:
         self.can_undo = True
 
 
+def check_restore(candidate):
+    trial = Practice(candidate)
+    if candidate.load_error:
+        raise ValueError(candidate.load_error)
+    trial.refresh_day()
+    json.dumps(trial.snapshot(), allow_nan=False)
+    json.dumps(candidate.data, ensure_ascii=False, allow_nan=False).encode()
+
+
 def mount_preview(app: FastAPI, store: ProgressStore):
     practice = Practice(store)
 
@@ -244,6 +254,7 @@ def mount_preview(app: FastAPI, store: ProgressStore):
 
     @app.post("/api/preview")
     def update(request: Request, data: dict):
+        nonlocal practice
         if request.headers.get("x-coach") != "study":
             raise HTTPException(403, "请从本地学习页操作。")
         with store.lock:
@@ -255,6 +266,26 @@ def mount_preview(app: FastAPI, store: ProgressStore):
             if not isinstance(value, str):
                 raise HTTPException(400, "参数无效。")
             action = data.get("action")
+            if action == "backup":
+                return Response(json.dumps(store.data, ensure_ascii=False), media_type="application/json",
+                                headers={"Cache-Control": "no-store"})
+            if action in ("restoreBackup", "reset"):
+                if practice.reading.draft:
+                    raise HTTPException(409, "请先交卷，再更改学习记录。")
+                try:
+                    if action == "restoreBackup":
+                        store.restore_payload(value, check_restore)
+                    elif value == "RESET":
+                        store.reset()
+                    else:
+                        raise HTTPException(400, "请确认重置操作。")
+                except (TypeError, ValueError, KeyError, AttributeError, RecursionError, OverflowError):
+                    raise HTTPException(400, "无法读取这份备份，请检查文件内容和版本。") from None
+                except OSError:
+                    raise HTTPException(503, "无法备份或保存，请检查磁盘空间及其他学习窗口。") from None
+                practice = Practice(store)
+                sync()
+                return practice.snapshot()
             perform = practice.prepare(action, value)
             with store.batch():
                 perform()

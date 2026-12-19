@@ -18,7 +18,7 @@ import sys
 import tempfile
 import threading
 from contextlib import contextmanager
-from copy import deepcopy
+from copy import copy, deepcopy
 from datetime import date, datetime, timedelta
 from functools import wraps
 from pathlib import Path
@@ -628,8 +628,16 @@ class ProgressStore:
 
     @_locked
     def import_backup(self, path: str | Path) -> None:
-        payload = json.loads(Path(path).read_bytes())
-        data = self._load_from_payload(payload)
+        self.restore_payload(Path(path).read_bytes())
+
+    @_locked
+    def restore_payload(self, payload: str | bytes, validate=None) -> None:
+        """恢复前可在隔离的内存副本上试读业务数据。"""
+        data = self._load_from_payload(json.loads(payload))
+        if validate:
+            candidate = copy(self)
+            candidate.data = data
+            validate(candidate)
         self._replace_progress(data, "import")
 
     @_locked

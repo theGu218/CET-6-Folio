@@ -1,4 +1,5 @@
 """在临时目录验证新版独立进度，不接触桌面版存档。"""
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -32,6 +33,34 @@ class PreviewTests(unittest.TestCase):
         if status == 200:
             self.state = r.json()
         return self.state
+
+    def test_backup_reset_and_restore_rebuild_session(self):
+        self.act("star")
+        self.act("answer", "46A")
+        before = self.state
+        response = self.client.post("/api/preview", headers={"X-Coach": "study"},
+                                    json=dict(revision=before["revision"], action="backup"))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertFalse(self.act("reset", "RESET")["starred"])
+        self.assertTrue(self.store.path.with_name("progress_before_reset.json").exists())
+        self.act("restoreBackup", response.text)
+        self.assertTrue(self.state["starred"])
+        self.assertEqual(self.state["answers"], before["answers"])
+        self.assertTrue(self.store.path.with_name("progress_before_import.json").exists())
+        self.assertNotEqual(self.state["revision"], before["revision"])
+        self.act("restoreBackup", json.dumps({"version": 2, "word_status": {}, "writing": {"1": {"text": "旧稿"}}}))
+        self.assertEqual(self.store.data["writings"]["1"]["text"], "旧稿")
+
+    def test_invalid_backup_and_running_exam_cannot_overwrite_records(self):
+        original = self.store.path.read_bytes()
+        for invalid in ("bad", "{}", '{"words":{},"study_v3":{"day":"bad"}}', '{"words":{},"schema":99}'):
+            self.act("restoreBackup", invalid, 400)
+        self.act("reset", "", 400)
+        self.assertEqual(original, self.store.path.read_bytes())
+        self.act("exam", "5")
+        self.act("reset", "RESET", 409)
+        self.act("restoreBackup", original.decode(), 409)
 
     def test_word_session_survives_refresh_and_undo(self):
         self.assertEqual(self.state["streak"], 0)

@@ -7,7 +7,7 @@ import Icon from './Icon.vue'
 import Dashboard from './Dashboard.vue'
 import WordShelf from './WordShelf.vue'
 import Reading from './Reading.vue'
-import ConnectionCheck from './ConnectionCheck.vue'
+import LocalData from './LocalData.vue'
 
 const pages = { home: '今日学习', vocab: '核心背词', reading: '真题阅读', stats: '统计与设置' }
 const page = ref('home')
@@ -140,6 +140,7 @@ onUnmounted(() => {
           <h2>学习进度</h2>
           <dl>
             <dt>已掌握</dt><dd>{{ snapshot.dashboard.vocab.mastered }} 词</dd>
+            <dt>学习中</dt><dd>{{ snapshot.dashboard.vocab.learning }} 词</dd>
             <dt>待强化</dt><dd>{{ snapshot.dashboard.vocab.wrong }} 词</dd>
             <dt>今日阅读</dt><dd>{{ snapshot.dashboard.today.questions }} 题</dd>
             <dt>已完成套卷</dt><dd>{{ snapshot.dashboard.reading.completed }} / {{ snapshot.dashboard.reading.total }} 套</dd>
@@ -157,7 +158,7 @@ onUnmounted(() => {
           <p v-if="suggested !== null">未学高频核心词 {{ study.coreLeft }} 个，按已保存的考期每天至少学 {{ suggested }} 个高频核心词。</p>
           <button class="primary" :disabled="busy">保存计划</button> <span role="status">{{ planMessage }}</span>
         </form>
-        <ConnectionCheck :snapshot="snapshot" :checking="busy" @refresh="refresh" />
+        <LocalData :snapshot="snapshot" :study="study" :checking="busy" @refresh="refresh" />
       </template>
     </template>
   </main>

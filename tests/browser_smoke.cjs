@@ -85,7 +85,20 @@ async function exercise(browser, url) {
   await button('确认交卷').click()
   await page.getByText(/答对 1\/10/).waitFor()
   assert.deepEqual(errors, [])
-  console.log('首页、背词撤销、三种题型、错题重练与计时交卷验证通过')
+  await page.getByRole('navigation').getByText('统计与设置').click()
+  await page.getByText(/已答 12 题/).waitFor()
+  const download = page.waitForEvent('download')
+  await button('导出备份').click()
+  const backup = await (await download).path()
+  page.on('dialog', dialog => dialog.accept())
+  await button('重置学习记录').click()
+  await page.getByText(/完成第一道阅读题/).waitFor()
+  await ready()
+  await page.locator('input[type=file]').setInputFiles(backup)
+  await page.getByText(/已答 12 题/).waitFor()
+  await ready()
+  assert.deepEqual(errors, [])
+  console.log('背词撤销、三种题型、错题重练、交卷和备份恢复通过')
 }
 
 async function main() {

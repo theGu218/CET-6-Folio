@@ -2,11 +2,14 @@
 import { computed } from 'vue'
 import Icon from './Icon.vue'
 import { reviewPlan } from './study.js'
+import { modes, suggestedWords } from './words.js'
 
 const props = defineProps({ data: Object, study: Object, days: Number })
 const answered = computed(() => Object.keys(props.study.answers).length)
 const reviews = computed(() => reviewPlan(props.data))
 const peak = computed(() => Math.max(...props.data.weekly.map(d => d.minutes)))
+const started = computed(() => props.study.done || props.study.word?.meaning ||
+  props.data.vocab.new_today || props.data.vocab.reviews_today)
 </script>
 
 <template>
@@ -20,15 +23,16 @@ const peak = computed(() => Math.max(...props.data.weekly.map(d => d.minutes)))
       </a>
     </header>
     <section class="panel hero">
-      <h2>核心背词</h2>
+      <h2>核心背词 <small v-if="study.mode !== 'daily'">{{ modes[study.mode] }}</small></h2>
       <label>到期复习 <span>{{ reviews ? data.vocab.reviews_today + ' / ' + reviews : '暂无到期词' }}</span>
         <progress :value="data.vocab.reviews_today" :max="reviews || 1"></progress>
       </label>
       <label>今日新词 <span>{{ data.vocab.new_today }} / {{ data.today.new_words_target }}</span>
+        <small v-if="days > 0 && study.coreLeft">建议每天 {{ suggestedWords(study.coreLeft,days) }} 个核心词</small>
         <progress :value="data.vocab.new_today" :max="data.today.new_words_target || 1"></progress>
       </label>
       <a class="primary" href="#/vocab">
-        {{ !study.word ? '查看本轮结果' : study.done || study.canUndo ? '继续背词' : '开始背词' }}
+        {{ !study.word ? '查看本轮结果' : started ? '继续背词' : '开始背词' }}
         <Icon name="arrow" />
       </a>
     </section>
@@ -72,6 +76,8 @@ section { padding:1.1em 1.45em; display:flex; flex-direction:column; gap:.58em; 
   padding:1.45em 1.8em; align-items:flex-start; gap:1em;
 }
 .hero h2 { font-size:2em }
+.hero h2 small { font-size:.45em; font-weight:500 }
+.hero label small { margin-left:1em; color:#344775; white-space:nowrap; font-size:.72em }
 .hero label { width:max(15em,39%) }
 label span { margin-left:.65em }
 .hero .primary { min-width:11em; font-size:1.12em }

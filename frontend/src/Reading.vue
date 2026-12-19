@@ -1,9 +1,13 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
 import Icon from './Icon.vue'
+import LookupText from './LookupText.vue'
+import Definition from './Definition.vue'
 import { paragraphParts } from './study.js'
 
-const props = defineProps({ study: Object, busy: Boolean })
+const props = defineProps({ study: Object, busy: Boolean, library: Object })
+const definition = ref(null)
+const highlight = ref(false)
 const emit = defineEmits(['act'])
 const passage = computed(() => props.study.passage)
 const papers = computed(() => props.study.papers)
@@ -55,6 +59,7 @@ async function locate() {
     <div class="passages">
       <button v-for="p in paper.passages" :key="p.id" :aria-pressed="passage.id === p.id"
         :disabled="busy" @click="emit('act','open',p.id)">{{ p.title }}</button>
+      <label><input type="checkbox" v-model="highlight"> 标出未掌握词</label>
     </div>
     <div class="panel columns" :class="{ large }">
       <section class="left">
@@ -62,7 +67,9 @@ async function locate() {
           <template v-if="!tab">
             <p v-for="(parts,i) in paragraphs" :key="i" lang="en">
               <small>{{ String(i+1).padStart(2,'0') }}</small>
-              {{ parts[0] }}<mark v-if="parts[1]">{{ parts[1] }}</mark>{{ parts[2] }}
+              <component v-for="(part,j) in parts" :key="j" :is="j===1 ? 'mark' : 'span'"><LookupText
+                :text="part" :passage="passage.id" :library="library" :highlight="highlight"
+                :states="study.states" @lookup="entry => definition.show(entry)" /></component>
             </p>
           </template>
           <div v-else-if="tab === '参考译文'">{{ passage.passage_zh }}</div>
@@ -101,6 +108,7 @@ async function locate() {
         <a v-else class="primary" href="#/home">返回首页</a>
       </section>
     </div>
+    <Definition ref="definition" :study="study" :busy="busy" @act="(a,v) => emit('act',a,v)" />
   </div>
 </template>
 
@@ -113,7 +121,10 @@ select { font-weight:600; border-color:transparent; background:transparent }
 .passages button,.numbers button,header button { border:1px solid #b8c7e4; background:white;
   border-radius:.38em; padding:.23em 1em }
 .passages button:first-child { border-radius:.38em 0 0 .38em }
-.passages button:last-child { border-radius:0 .38em .38em 0 }
+.passages button:last-of-type { border-radius:0 .38em .38em 0 }
+.passages label { margin-left:1em; font-size:.85em; white-space:nowrap; cursor:pointer }
+.passages input { accent-color:var(--blue); vertical-align:middle }
+@media(max-width:570px) { .passages label { display:block; margin:.6em 0 0 } }
 .columns { flex:1; min-height:0; display:grid; grid-template-columns:54fr 46fr; overflow:hidden;
   --body:1.12em }
 .columns.large { --body:1.38em }

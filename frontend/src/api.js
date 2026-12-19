@@ -13,6 +13,14 @@ async function getJson(path, request, options = {}) {
   return data
 }
 
+export function readLibrary() {
+  return getJson('/api/preview/library', fetch)
+}
+
+export function readOriginal(passage) {
+  return getJson('/api/preview/original?passage=' + encodeURIComponent(passage), fetch)
+}
+
 export function practice(revision, action, value = '', request = fetch) {
   return getJson('/api/preview', request, action ? {
     method: 'POST',

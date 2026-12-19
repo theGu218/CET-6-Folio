@@ -1,10 +1,11 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { practice, readOverview } from './api.js'
+import { practice, readOverview, readLibrary } from './api.js'
+import { suggestedWords } from './words.js'
 import { daysLeft } from './study.js'
 import Icon from './Icon.vue'
 import Dashboard from './Dashboard.vue'
-import Vocabulary from './Vocabulary.vue'
+import WordShelf from './WordShelf.vue'
 import Reading from './Reading.vue'
 import ConnectionCheck from './ConnectionCheck.vue'
 
@@ -14,8 +15,13 @@ const snapshot = ref(null)
 const study = ref(null)
 const error = ref('')
 const busy = ref(false)
-const exam = ref(sessionStorage.getItem('examDate') || '')
-const countdown = computed(() => daysLeft(snapshot.value.dashboard.today.date, exam.value))
+const library = ref(null)
+const exam = ref('')
+const newTarget = ref(20)
+const reviewLimit = ref(60)
+const planMessage = ref('')
+const countdown = computed(() => daysLeft(snapshot.value.dashboard.today.date, study.value.examDate))
+const suggested = computed(() => suggestedWords(study.value.coreLeft, countdown.value))
 
 function navigate() {
   const next = location.hash.slice(2)
@@ -24,10 +30,10 @@ function navigate() {
   window.scrollTo(0, 0)
 }
 
-function setDate(event) {
-  if (!event.target.validity.valid) return
-  exam.value = event.target.value
-  sessionStorage.setItem('examDate', exam.value)
+async function savePlan() {
+  planMessage.value = ''
+  await act('plan', [exam.value,newTarget.value,reviewLimit.value].join('|'))
+  if (!error.value) planMessage.value = '计划已保存'
 }
 
 async function refresh() {
@@ -35,7 +41,11 @@ async function refresh() {
   busy.value = true
   error.value = ''
   try {
-    const [overview, state] = await Promise.all([readOverview(), practice()])
+    const [overview, state, catalogue] = await Promise.all([readOverview(), practice(), library.value || readLibrary()])
+    library.value = catalogue
+    exam.value = state.examDate
+    newTarget.value = overview.dashboard.today.new_words_target
+    reviewLimit.value = overview.dashboard.today.review_limit
     snapshot.value = overview
     study.value = state
   } catch (reason) {
@@ -51,7 +61,7 @@ async function act(action, value) {
   try {
     const result = await practice(study.value.revision, action, value)
     study.value = result
-    if (!['open', 'star', 'next'].includes(action)) snapshot.value = await readOverview()
+    if (!['open', 'star', 'bookmark', 'mode', 'next'].includes(action)) snapshot.value = await readOverview()
   } catch (reason) {
     error.value = reason.message
   } finally {
@@ -61,7 +71,11 @@ async function act(action, value) {
 
 let timer
 let seconds = 0
+let lastActive = Date.now()
+function active() { lastActive = Date.now() }
+const interactions = ['keydown','pointerdown','wheel','touchmove']
 onMounted(() => {
+  interactions.forEach(name => window.addEventListener(name,active,{ passive:true }))
   navigate()
   refresh()
   window.addEventListener('hashchange', navigate)
@@ -74,7 +88,8 @@ onMounted(() => {
       refresh()
       return
     }
-    if (document.hasFocus() && (page.value === 'reading' || (page.value === 'vocab' && study.value.word))) {
+    if (document.hasFocus() && Date.now() - lastActive < 120000 &&
+        (page.value === 'reading' || page.value === 'vocab')) {
       if (++seconds === 60) {
         seconds = 0
         act('minute')
@@ -83,6 +98,7 @@ onMounted(() => {
   }, 1000)
 })
 onUnmounted(() => {
+  interactions.forEach(name => window.removeEventListener(name,active))
   window.removeEventListener('hashchange', navigate)
   clearInterval(timer)
 })
@@ -97,7 +113,7 @@ onUnmounted(() => {
       <a v-for="(name, key) in pages" :key="key" :href="'#/' + key"
          :aria-current="page === key ? 'page' : undefined"><Icon :name="key" />{{ name }}</a>
     </nav>
-    <div class="temporary">临时练习 · 关闭服务后清空</div>
+    <div class="temporary">新版独立存档 · 保存在本机</div>
     <div v-if="study" class="streak"><Icon name="streak" />连续学习 <b>{{ study.streak }}</b> 天</div>
   </aside>
   <main :aria-busy="busy">
@@ -108,8 +124,8 @@ onUnmounted(() => {
     <p v-else-if="!study" role="status">正在读取学习记录…</p>
     <template v-else>
       <Dashboard v-if="page === 'home'" :data="snapshot.dashboard" :study="study" :days="countdown" />
-      <Vocabulary v-else-if="page === 'vocab'" :study="study" :busy="busy" @act="act" />
-      <Reading v-else-if="page === 'reading'" :study="study" :busy="busy" @act="act" />
+      <WordShelf v-else-if="page === 'vocab'" :study="study" :library="library" :busy="busy" @act="act" />
+      <Reading v-else-if="page === 'reading'" :study="study" :library="library" :busy="busy" @act="act" />
       <template v-else>
         <h1>统计与设置</h1>
         <section class="panel settings">
@@ -120,11 +136,18 @@ onUnmounted(() => {
             <dt>今日阅读</dt><dd>{{ snapshot.dashboard.today.questions }} 题</dd>
             <dt>今日学习时长</dt><dd>{{ snapshot.dashboard.weekly.at(-1).minutes }} 分钟</dd>
           </dl>
-          <label>六级考试日期
-            <input type="date" :value="exam" :min="snapshot.dashboard.today.date" @change="setDate">
-          </label>
-          <p>日期仅保留在当前标签页，首页将显示倒计时。</p>
         </section>
+        <form class="panel settings" @submit.prevent="savePlan" @input="planMessage=''">
+          <h2>复习计划</h2>
+          <div class="targets">
+            <label>六级考试日期 <input type="date" v-model="exam"></label>
+            <label>每日新词 <input type="number" min="1" max="200" required v-model.number="newTarget"></label>
+            <label>复习上限 <input type="number" min="1" max="500" required v-model.number="reviewLimit"></label>
+          </div>
+          <p>调整词量会按今天已学的进度重新安排队列。</p>
+          <p v-if="suggested !== null">未学高频核心词 {{ study.coreLeft }} 个，按已保存的考期每天至少学 {{ suggested }} 个高频核心词。</p>
+          <button class="primary" :disabled="busy">保存计划</button> <span role="status">{{ planMessage }}</span>
+        </form>
         <ConnectionCheck :snapshot="snapshot" :checking="busy" @refresh="refresh" />
       </template>
     </template>

@@ -1,4 +1,4 @@
-"""预览窗口与正式存档、通用应用隔离。"""
+"""在临时目录验证新版独立进度，不接触桌面版存档。"""
 import tempfile
 import unittest
 from pathlib import Path
@@ -86,3 +86,94 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(after["revision"], before["revision"])
         self.assertEqual(after["streak"], 1)
         self.assertEqual(self.client.get("/api/dashboard").json()["weekly"][-1]["minutes"], 1)
+
+    def restart(self):
+        self.store = ProgressStore(self.store.path)
+        app = create_app(self.store)
+        mount_preview(app, self.store)
+        self.client = TestClient(app, base_url="http://127.0.0.1:8765")
+        self.addCleanup(self.client.close)
+        result = self.client.get("/api/preview")
+        self.assertEqual(result.status_code, 200)
+        self.state = result.json()
+
+    def test_restart_restores_queue_reading_plan_and_minutes(self):
+        self.act("plan", "2030-06-15|8|35")
+        self.assertEqual(self.state["total"], 8)
+        self.act("answer", "46A")
+        self.act("star")
+        before = self.act("fuzzy")
+        self.act("minute")
+        self.restart()
+        self.assertEqual(self.state["word"], before["word"])
+        self.assertTrue(self.state["starred"])
+        self.assertFalse(self.state["canUndo"])
+        self.assertEqual(self.state["answers"]["46"]["chosen"], "A")
+        self.assertEqual(self.state["examDate"], "2030-06-15")
+        self.assertEqual(self.store.minutes_today(), 1)
+        self.act("next")
+        self.assertNotEqual(self.state["word"], before["word"])
+
+    def test_lookup_original_and_special_queues(self):
+        library = self.client.get("/api/preview/library").json()
+        self.assertEqual(len(library["words"]), 2163)
+        self.assertEqual(library["forms"]["implemented"], "implement")
+        self.assertEqual(library["forms"]["easter"], "Easter")
+        for example in library["words"]["implement"]["exam_examples"]:
+            article = self.client.get("/api/preview/original",
+                                      params={"passage": example["passage_id"]}).json()
+            self.assertIn(example["sentence"], article["paragraphs"][example["paragraph"]-1])
+        self.act("bookmark", "implement")
+        self.assertEqual(self.act("mode", "star")["word"]["word"], "implement")
+        self.act("forget")
+        self.assertTrue(self.state["states"]["implement"]["needs_review"])
+        self.assertEqual(self.act("mode", "wrong")["word"]["word"], "implement")
+        self.act("know")
+        self.assertFalse(self.state["states"]["implement"]["needs_review"])
+        self.act("markReduced", "implement")
+        self.assertIsNone(self.act("mode", "star")["word"])
+        self.act("restore", "implement")
+        self.restart()
+        self.assertFalse(self.state["states"]["implement"]["reduced"])
+        self.assertEqual(self.act("mode", "star")["word"]["word"], "implement")
+
+    def test_invalid_plan_and_word_leave_progress_and_undo_untouched(self):
+        first = self.state["word"]["word"]
+        self.act("know")
+        saved = self.store.path.read_bytes()
+        self.act("plan", "2030-02-30|8|20", 400)
+        self.act("plan", "|0|-1", 400)
+        self.act("bookmark", "not-in-library", 400)
+        self.act("mode", "typo", 400)
+        self.assertEqual(self.store.path.read_bytes(), saved)
+        self.assertEqual(self.act("undo")["word"]["word"], first)
+
+    def test_disk_conflict_never_claims_a_save(self):
+        self.act("star")
+        other = ProgressStore(self.store.path)
+        other.update_settings(daily_words=17)
+        self.act("know", status=503)
+        self.assertEqual(self.client.get("/api/preview").status_code, 503)
+        self.assertEqual(ProgressStore(self.store.path).settings["daily_words"], 17)
+
+    def test_switching_modes_keeps_the_fuzzy_repeat_for_today(self):
+        word = self.state["word"]["word"]
+        self.act("fuzzy")
+        self.act("mode", "wrong")
+        self.restart()
+        self.act("mode", "daily")
+        pending = self.store.data["study_v3"]["pending"]
+        self.assertIn(word, pending)
+        self.assertEqual(len(pending), len(set(pending)))
+        self.assertEqual(self.store.data["study_v3"]["repeats"][word], 1)
+
+    def test_corrupt_session_is_never_overwritten(self):
+        self.store.data["study_v3"] = {"day": "invalid", "choices": []}
+        self.store.save()
+        before = self.store.path.read_bytes()
+        store = ProgressStore(self.store.path)
+        app = create_app(store)
+        mount_preview(app, store)
+        with TestClient(app, base_url="http://127.0.0.1:8765") as client:
+            self.assertEqual(client.get("/api/preview").status_code, 503)
+        self.assertEqual(self.store.path.read_bytes(), before)

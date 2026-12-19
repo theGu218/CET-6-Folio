@@ -1,7 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 # 便携版（onedir）：不解压到临时目录，启动更快，杀毒软件误报概率更低。
 a = Analysis(
-    ['desktop.py'],
+    ['main.py'],
     pathex=[],
     binaries=[],
     datas=[

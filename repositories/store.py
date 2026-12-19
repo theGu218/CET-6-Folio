@@ -8,7 +8,7 @@
 数据分三块：
 - 词汇：每个词的复习状态（阶段、间隔、错词历史、下次复习日期）
 - 阅读：每套真题的作答记录、错题与错误原因标签
-- 其他：作文 / 翻译草稿、积累本、学习活动、设置
+- 其他：学习活动、设置及只读保留的历史草稿和笔记
 """
 from __future__ import annotations
 
@@ -75,10 +75,10 @@ def user_data_dir() -> Path:
     global _DATA_DIR
     if _DATA_DIR is not None:
         return _DATA_DIR
-    # 便携模式：程序目录下已经有 data\progress.json 时优先用它，
+    # 便携模式：程序目录中已存在新版或旧版学习记录时优先使用，
     # 这样换机器/换版本时不会突然"看不到"之前的学习记录。
     portable = _candidates()[-2]
-    if (portable / "progress.json").exists() and dir_writable(portable):
+    if ((portable / "v3" / "progress.json").is_file() or (portable / "progress.json").is_file()) and dir_writable(portable):
         _DATA_DIR = portable
         return portable
     for candidate in _candidates():
@@ -540,46 +540,6 @@ class ProgressStore:
     def sessions(self, limit: int = 0) -> list[dict]:
         items = list(reversed(self.data["sessions"]))
         return items[:limit] if limit else items
-
-    # ---------------- 作文 / 翻译 / 积累本 ----------------
-    def composition(self, kind: str, item_id: str) -> dict:
-        bucket = self.data["writings"] if kind == "writing" else self.data["translations"]
-        return bucket.get(item_id, {})
-
-    @_locked
-    def save_composition(self, kind: str, item_id: str, text: str) -> None:
-        bucket = self.data["writings"] if kind == "writing" else self.data["translations"]
-        bucket[item_id] = {"text": text, "updated": now_str(), "words": len(text.split())}
-        self.touch("minutes", 5)
-        self.save()
-
-    def accumulation(self) -> list[dict]:
-        return self.data["accumulation"]
-
-    @_locked
-    def add_accumulation(self, item: dict) -> str:
-        item = dict(item)
-        item.setdefault("id", f"note-{datetime.now():%Y%m%d%H%M%S%f}")
-        item.setdefault("created", today_str())
-        item.setdefault("category", "我的笔记")
-        item.setdefault("starred", False)
-        item.setdefault("source", "手动添加")
-        self.data["accumulation"].append(item)
-        self.save()
-        return item["id"]
-
-    @_locked
-    def update_accumulation(self, item_id: str, **fields) -> None:
-        for item in self.data["accumulation"]:
-            if item.get("id") == item_id:
-                item.update(fields)
-                break
-        self.save()
-
-    @_locked
-    def remove_accumulation(self, item_id: str) -> None:
-        self.data["accumulation"] = [x for x in self.data["accumulation"] if x.get("id") != item_id]
-        self.save()
 
     # ---------------- 统计 ----------------
     @_locked

@@ -3,7 +3,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-import desktop
+import main as desktop
 
 
 class DesktopTests(unittest.TestCase):
@@ -23,9 +23,9 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(clients.never_connected())
         self.assertTrue(clients.expired(70))
 
-    @patch("desktop.webbrowser.open", return_value=True)
-    @patch("desktop.subprocess.Popen", side_effect=OSError)
-    @patch("desktop.Path.is_file", return_value=True)
+    @patch("main.webbrowser.open", return_value=True)
+    @patch("main.subprocess.Popen", side_effect=OSError)
+    @patch("main.Path.is_file", return_value=True)
     def test_failed_browsers_fall_back(self, exists, launch, fallback):
         with patch.dict(os.environ, {"ProgramFiles": "C:/Programs"}, clear=True):
             desktop.open_window("http://127.0.0.1:1234/")

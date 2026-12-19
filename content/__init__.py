@@ -1,4 +1,4 @@
-"""内置内容仓库：词库、真题、作文题、翻译题、积累本种子数据。
+"""内置内容仓库：词库、真题与解析。
 
 所有内容放在 content/*.json，打包时随 EXE 一起分发；用户数据不在这里。
 """
@@ -89,20 +89,3 @@ def reading() -> list[dict]:
             for question in passage["questions"]:
                 _merge(question, extra.get("questions", {}).get(str(question["num"]), {}))
     return exams
-
-
-def writing() -> list[dict]:
-    return _load("writing.json")
-
-
-def translation() -> list[dict]:
-    return _load("translation.json")
-
-
-def accumulation_seed() -> list[dict]:
-    return _load("accumulation_seed.json")
-
-
-def reading_index(exams: list[dict] | None = None) -> dict:
-    exams = exams if exams is not None else reading()
-    return {exam["id"]: exam for exam in exams}

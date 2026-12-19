@@ -208,19 +208,5 @@ class ContentTests(unittest.TestCase):
                         self.assertNotEqual(question["original_answer"], question["answer"])
                         self.assertIn(question["answer"], ("A", "B", "C", "D"))
 
-    def test_writing_and_translation_tasks(self):
-        writing = content.writing()
-        translation = content.translation()
-        self.assertGreaterEqual(len(writing), 20)
-        self.assertGreaterEqual(len(translation), 50)
-        for item in writing[:40]:
-            self.assertTrue(item["id"] and item["label"])
-            self.assertTrue(item["directions"])
-            self.assertGreaterEqual(item["minutes"], 30)
-        for item in translation[:40]:
-            self.assertTrue(item["chinese"])
-            self.assertGreaterEqual(len(item["chinese"]), 40)
-
-
 if __name__ == "__main__":
     unittest.main()

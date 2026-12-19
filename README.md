@@ -1,85 +1,51 @@
-# 六级冲刺 · CET-6 Coach
+# CET-6 Coach 3.0 · 六级冲刺
 
-[![CI](https://github.com/theGu218/cet6-coach/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/theGu218/cet6-coach/actions/workflows/ci.yml)
+[![CI](https://github.com/theGu218/cet6-coach/actions/workflows/ci.yml/badge.svg)](https://github.com/theGu218/cet6-coach/actions/workflows/ci.yml)
 
-Windows 桌面版六级复习工具：**词汇间隔复习 + 真题阅读复盘 + 积累本 + 写作/翻译训练**。
-Python + Tkinter 开发，纯本地运行，不联网、不上传。
+Windows x64 本地学习软件。围绕背词和真题阅读安排每日练习，无需登录，题库与进度保存在本机。
 
-## 下载与运行
+## 开始使用
 
-**直接使用（推荐）**：到 [Releases](https://github.com/theGu218/cet6-coach/releases/latest) 下载最新的 `CET6Coach-portable-vX.Y.Z.zip`，解压后双击 `CET6Coach.exe`。
-同目录的 `_internal` 文件夹要一起保留，不要只拷 exe。
+1. 在 [v3.0.0 发布页](https://github.com/theGu218/cet6-coach/releases/tag/v3.0.0) 下载 `CET6Coach-v3.0.0-windows-x64.zip`，将整个压缩包解压到新目录。请保留旧版及其 data 文件夹。
+2. 双击 `CET6Coach-portable\CET6Coach.exe`，让它和 `_internal` 目录放在一起。无需安装 Python 或 Node.js。
+3. 进入「统计与设置」，选择考试日期和每日学习量。有旧版记录时，可先按下方说明恢复。
+4. 关闭最后一个学习窗口后，后台服务约 10 秒自动退出。程序只监听本机的随机端口，优先使用 Edge 独立窗口，其次为 Chrome，再尝试默认浏览器。
 
-**从源码运行**（需要 Python 3.10+，自带 tkinter）：
+## 学习功能
 
-```powershell
-python main.py
-```
+- **今日学习**　查看考期、复习任务和近七天学习时长。前台背词和阅读时按整分钟累计，连续两分钟无操作会暂停。
+- **核心背词**　内置 2163 词。支持间隔复习、撤销、斩词、收藏、检索和真题例句。朗读依赖本机可用的英语语音。
+- **真题阅读**　收录 2023–2025 年 18 套真题共 540 题。覆盖选词填空、段落匹配、仔细阅读，支持原文查词和错题重练。考试按篇计时，未答计错。退出不会暂停倒计时，超时后重新打开会自动结算。
+- **统计与设置**　调整计划、查看词汇进度、阅读正确率和错因分布，导出或恢复 JSON 备份。
 
-## 功能
+## 从旧版升级与备份
 
-| 模块 | 能做什么 |
-| --- | --- |
-| 今日复习 | 按优先级给出当天任务：错词重练 → 到期旧词 → 今日新词 → 真题阅读 → 积累本；每天复习量有上限（默认 60 题，可在设置里调整，不含新词） |
-| 核心词汇 | 2163 词分三档（高频核心 / 基础回顾 / 六级拓展）；英译汉 → 汉译英 → 语境选择三阶段；错词最近优先、答对即移出；新词同层内随机；错词本、生词本、词汇表检索 |
-| 真题阅读 | 18 套真题（2023–2025 年各 6 套）：选词填空、段落匹配、仔细阅读；学习模式逐题看解析，考试模式整组计时；原文定位、干扰项分析、全文参考译文、重点词汇与长难句；错题可标原因并重练 |
-| 积累本 | 作文句式、翻译表达、主题词汇、我的笔记；内置 30 条带使用场景和可替换部分的表达；搜索、收藏、编辑、隐藏答案式复习 |
-| 写作训练 | 30 套真题作文题（2022–2025）；30 分钟限时、词数统计、草稿保存；6 套配参考范文与可复用表达，可一键收进积累本 |
-| 翻译训练 | 73 套真题翻译（2015–2025）；限时、草稿保存、参考译文对照；6 套配参考译文与翻译要点 |
-| 复盘统计 | 分题型正确率、错因分布与下一步建议、词汇状态分布、最近交卷记录 |
-| 设置与数据 | 每日目标；单词 CSV / 真题 JSON 导入；备份、恢复、重置；旧版记录自动迁移并备份 |
+3.0 默认使用 `%APPDATA%\CET6Coach\v3\progress.json`，与旧版存档分开。程序旁已有 `data\v3\progress.json` 或旧版 `data\progress.json` 时优先使用可写的便携目录，进度保存在 `data\v3\progress.json`。默认位置不可写时会尝试程序旁的 data 目录和用户主目录下的 CET6Coach 文件夹。
 
-## 学习规则
+- 关闭其他学习窗口，先在「统计与设置」导出当前备份。点击「恢复备份」，选择旧版的 `%APPDATA%\CET6Coach\progress.json` 或旧程序目录里的 `data\progress.json`，确认后即可迁入。软件只读取选中的文件。
+- 恢复会**替换当前进度**，不会合并两份记录。恢复和重置前都会在当前存档旁自动创建 `progress_before_import*.json` 或 `progress_before_reset*.json`。考试中需先交卷。
+- 旧版自定义内容、作文、翻译和积累本记录随备份保留。3.0 的学习页面使用内置题库，查阅旧模块请保留 [v2.1.4](https://github.com/theGu218/cet6-coach/releases/tag/v2.1.4)。旧版没有逐题记录的成绩无法还原为新版的逐题进度。
 
-- **掌握靠检测，不靠自我感觉**：同一词要在不同日期多次答对，并完成语境题，才进入「已掌握」；之后仍会低频复查。
-- **答错不归零**：进入「待巩固」，当天重新到期，本轮内还会再出现 1–2 次，错词历史保留。
-- **答对即移出错词队列**：错词答对一次就退出「待强化」列表（词条里仍保留错误次数），之后按 1/2/4/7/15/30 天间隔复查，不会天天出现。
-- **复习量有上限**：每天复习最多 60 题（设置可调，不含新词）；最近答错的词排最前，其次更早的错词，再按到期日排旧词。
-- **新词随机出题**：同层内随机抽取，同一天到期的旧词也打乱，避免按 abcd 顺序猜答案。
-- **到期复习优先**：新词是上限，不是必须完成的数量。
-- **错因可复盘**：阅读错题可标「词汇不懂 / 句子不懂 / 定位错误 / 逻辑误判 / 粗心」，统计页据此给建议。
+## 开发与验收
 
-## 数据与备份
-
-学习记录默认保存在 `%APPDATA%\CET6Coach\progress.json`，不随程序移动。
-
-如果该目录不可写（受控文件夹、权限限制等），会自动改存到程序目录下的 `data\progress.json`，
-「设置与数据」页会显示真实路径。旧版记录会自动读取并迁移，迁移前留一份 `progress_v*_backup.json`。
-
-备份与恢复在「设置与数据 → 学习数据」里操作。
-
-## 内容
-
-- 词库 2163 词，含音标、词性、释义、分层与部分例句
-- 真题阅读 18 套（2023–2025），全部配逐题解析：原文定位、正确项依据、干扰项分析、参考译文、重点词汇、长难句
-- 作文 30 套真题（6 套配范文），翻译 73 套真题（6 套配参考译文）
-- 听力不包含在软件内，请用真题音频自行练习
-
-来源、许可与免责声明见 [THIRD_PARTY.md](THIRD_PARTY.md)。真题著作权归考试主办方，本软件仅用于个人学习。
-
-## 开发
-
-每次分支推送或提交拉取请求时，[CI](https://github.com/theGu218/cet6-coach/actions/workflows/ci.yml) 会在 Windows 上运行 Ruff、Python 和桌面测试，在 Linux 上运行前端测试、生产构建与 Chrome 联调。浏览器测试使用独立的临时存档。也可在 Actions 页面手动触发。CI 不打包或发布 Release。
-
-新版的本地运行与测试步骤见 [前端开发说明](frontend/README.md)。
+在 Windows 的项目根目录执行。当前构建使用 Python 3.14、Node.js 24 和 PyInstaller 6.22.0。
 
 ```powershell
-python -m unittest discover -s tests        # 运行测试
-python -m PyInstaller --noconfirm --clean CET6Coach_portable.spec   # 打包成 dist/CET6Coach-portable/
+python -m pip install -r requirements.txt pyinstaller==6.22.0
+npm.cmd --prefix frontend ci --ignore-scripts
+npm.cmd --prefix frontend run build
+python -B main.py
 ```
 
-内容数据由 `tools/` 下的脚本生成：
+```powershell
+python -B -m unittest discover -s tests
+npm.cmd --prefix frontend test
+.\build.bat
+python -B tests/check_package.py
+```
 
-- `build_exams.py`：把真题 Markdown 解析成 `content/reading.json`（需要先准备 `content/raw/` 下的真题源文件）
-- `scrape_site.py`：抓取 2024–2025 年真题原文与答案
-- `verify_answers.py`：用公开答案页逐题核对
-- `build_writing_translation.py`：生成作文与翻译题库
-- `fix_vocabulary.py`：词库去重
+便携包输出至 `dist/v3/`。构建从临时目录制包，旧版成品和个人存档不会被打包。每次分支推送或拉取请求会触发 [CI](https://github.com/theGu218/cet6-coach/actions/workflows/ci.yml)，自动检查代码、运行测试、构建 Windows ZIP、验证 EXE 重启及 Chrome 学习流程。CI 不自动发布版本。
 
-## 未来规划
+[前端说明和快捷键](frontend/README.md) · [更新记录](CHANGELOG.md) · [题库来源与免责声明](THIRD_PARTY.md)
 
-- [AI 功能设计（接入用户自带 API、翻译批改、阅读问答、本地历史）](docs/ai-design.md)
-
-## 许可
-
-代码以 **GNU General Public License v2.0** 发布，见 [LICENSE](LICENSE)。
+项目代码按 [GPL-2.0](LICENSE) 发布，内容数据另见来源说明。真题著作权归原权利人所有，解析由本项目整理，仅供个人学习参考。

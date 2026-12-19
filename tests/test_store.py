@@ -56,7 +56,7 @@ class StoreTests(unittest.TestCase):
         self.assertGreaterEqual(state["stage"], 3)
         self.assertIn("abandon", store.data["starred"])
         self.assertEqual(store.data["error_tags"]["q1"], "定位错误")
-        self.assertEqual(store.composition("writing", "w1")["text"], "draft")
+        self.assertEqual(store.data["writings"]["w1"]["text"], "draft")
         self.assertEqual(state["reps"], 0)
         self.assertEqual(state["lapses"], 1)
         backup = self.path.with_name("progress_v2_backup.json")
@@ -296,6 +296,17 @@ class StoreTests(unittest.TestCase):
         backup = self.path.with_name("other-progress.json")
         second.export_backup(backup)
         self.assertEqual(ProgressStore(backup).data["starred"], ["second"])
+
+    def test_portable_v3_can_move_without_legacy_file(self):
+        from repositories import store
+        appdata = self.path.parent / "appdata"
+        portable = self.path.parent / "data"
+        saved = portable / "v3" / "progress.json"
+        saved.parent.mkdir(parents=True)
+        saved.write_bytes(b'{"schema":5,"words":{}}')
+        with patch.object(store, "_candidates", return_value=[appdata, portable, self.path.parent]), \
+                patch.object(store, "_DATA_DIR", None):
+            self.assertEqual(store.user_data_dir() / "v3" / "progress.json", saved)
 
     def test_portable_progress_takes_priority_and_does_not_modify_appdata(self):
         appdata = self.path.parent / "appdata"

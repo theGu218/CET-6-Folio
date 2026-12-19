@@ -7,6 +7,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import content
+from api.reading import completed_papers
 from repositories.store import ProgressStore, SCHEMA, resource_path, today_str
 from services.reading_service import ReadingService
 from services.vocabulary_service import VocabularyService
@@ -44,7 +45,7 @@ def create_app(store: ProgressStore, *, frontend_dir: Path | None = None) -> Fas
                 "vocab": vocab.summary(),
                 "reading": {
                     "total": len(reading.by_id),
-                    "completed": sum(len(reading.status(eid)["done"]) == 3 for eid in reading.by_id),
+                    "completed": completed_papers(reading),
                 },
                 "weekly": store.activity_series(7),
             }

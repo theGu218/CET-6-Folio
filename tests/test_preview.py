@@ -2,9 +2,11 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+import content
 from api.app import create_app
 from api.preview import mount_preview
 from repositories.store import ProgressStore
@@ -86,6 +88,101 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(after["revision"], before["revision"])
         self.assertEqual(after["streak"], 1)
         self.assertEqual(self.client.get("/api/dashboard").json()["weekly"][-1]["minutes"], 1)
+
+    def test_sections_restore_and_retry_cloze_without_leaking_blank(self):
+        first = self.state["papers"][0]
+        self.assertEqual(len(first["sections"]), 4)
+        cloze, matching = first["sections"][:2]
+        self.assertEqual(self.act("open", cloze["id"])["passage"]["kind"], "cloze")
+        self.act("answer", "26Z", 400)
+        wrong = self.act("answer", "26A")["answers"]["26"]
+        self.assertEqual(wrong["answer"], "N")
+        self.act("reason", wrong["key"] + "|词汇不懂")
+        self.assertEqual(self.state["mistakes"][0]["reason"], "词汇不懂")
+        self.act("open", matching["id"])
+        self.assertTrue(self.act("answer", "36C")["answers"]["36"]["correct"])
+        self.restart()
+        self.assertEqual(self.state["passage"]["kind"], "matching")
+        self.assertIn("36", self.state["answers"])
+        retry = self.act("retry", wrong["key"])
+        self.assertEqual(retry["answers"], {})
+        self.assertEqual(retry["retry"], "26")
+        self.assertIn("{26}", " ".join(retry["passage"]["paragraphs"]))
+        self.act("answer", "27B", 400)
+        self.act("answer", "26N")
+        self.assertFalse(self.state["mistakes"])
+        self.assertTrue(self.state["answers"]["26"]["correct"])
+        self.assertFalse(self.act("open", cloze["id"])["answers"]["26"]["correct"])
+
+    def test_exam_picks_survive_restart_and_submission_counts_only_once(self):
+        self.act("exam", "0", 400)
+        self.act("exam", "10")
+        self.act("answer", "46D", 409)
+        self.act("pick", "46A")
+        self.act("pick", "46D")
+        self.restart()
+        self.assertEqual(self.state["picks"], {"46": "D"})
+        self.assertEqual(self.state["answers"], {})
+        self.assertNotIn("passage_zh", self.state["passage"])
+        self.assertEqual(self.store.activity_today()["questions"], 0)
+        self.act("submit")
+        self.assertEqual(self.state["report"]["correct"], 1)
+        self.assertEqual(len(self.state["answers"]), 5)
+        self.assertEqual(len(self.state["mistakes"]), 4)
+        self.act("submit", status=409)
+        self.assertEqual(self.store.activity_today()["questions"], 5)
+        self.restart()
+        self.assertEqual(self.state["report"]["total"], 5)
+
+    def test_expiry_locks_picks_and_restores_completed_report(self):
+        self.act("open", self.state["papers"][0]["sections"][0]["id"])
+        self.act("exam", "5")
+        self.act("pick", "26N")
+        self.act("pick", "27N", 409)
+        self.act("pick", "26-")
+        self.assertFalse(self.state["picks"])
+        self.act("pick", "26N")
+        with patch("api.reading.time", return_value=self.state["deadline"] + 2):
+            self.act("pick", "26A", 409)
+            self.restart()
+        self.assertEqual(self.state["answers"]["26"]["chosen"], "N")
+        self.assertEqual(self.state["report"]["seconds"], 300)
+        self.assertEqual(self.store.activity_today()["questions"], 10)
+
+    def test_matching_can_reuse_paragraph_and_learning_is_separate(self):
+        self.act("open", self.state["papers"][0]["sections"][1]["id"])
+        self.act("answer", "36C")
+        self.act("exam", "10")
+        self.act("pick", "36C")
+        self.act("pick", "37C")
+        self.act("submit")
+        self.assertEqual(self.state["report"]["total"], 10)
+        self.act("learn")
+        self.assertEqual(list(self.state["answers"]), ["36"])
+        self.assertEqual(self.state["papers"][0]["done"], 10)
+
+    def test_entire_reading_bank_and_completed_dashboard(self):
+        from api.reading import ReadingPractice
+        history = ReadingPractice(content.reading(), self.store, {})
+        count = 0
+        for pid in history.units:
+            history.open(pid)
+            article = history.article()
+            self.assertTrue(all(p.strip() for p in article["paragraphs"]), pid)
+            rows = history.grade(pid, {})
+            self.assertEqual([q["num"] for q in article["questions"]], [r["num"] for r in rows])
+            picks = {r["qid"]: r["answer"] for r in rows}
+            self.assertTrue(history.valid_picks(pid, picks), pid)
+            for grade in history.grade(pid, picks):
+                self.assertTrue(grade["correct"])
+                self.assertTrue(grade["evidence"])
+                self.assertTrue(any(grade["evidence"] in p for p in article["paragraphs"]), grade["key"])
+                count += 1
+            history.choices[pid] = picks
+        self.assertEqual(count, 540)
+        self.assertTrue(all(p["correct"] == p["done"] == 30 for p in history.overview()))
+        self.store.data["study_v3"] = history.checkpoint()
+        self.assertEqual(self.client.get("/api/dashboard").json()["reading"]["completed"], 18)
 
     def restart(self):
         self.store = ProgressStore(self.store.path)

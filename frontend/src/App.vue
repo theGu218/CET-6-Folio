@@ -61,7 +61,9 @@ async function act(action, value) {
   try {
     const result = await practice(study.value.revision, action, value)
     study.value = result
-    if (!['open', 'star', 'bookmark', 'mode', 'next'].includes(action)) snapshot.value = await readOverview()
+    if (['know','fuzzy','forget','reduce','restore','markReduced','undo','minute','plan','answer','submit'].includes(action)) {
+      snapshot.value = await readOverview()
+    }
   } catch (reason) {
     error.value = reason.message
   } finally {
@@ -80,7 +82,12 @@ onMounted(() => {
   refresh()
   window.addEventListener('hashchange', navigate)
   timer = setInterval(() => {
-    if (!study.value || busy.value || error.value || document.hidden) return
+    if (!study.value || busy.value || error.value) return
+    if (study.value.deadline && Date.now() >= study.value.deadline * 1000) {
+      act('submit')
+      return
+    }
+    if (document.hidden) return
     const now = new Date()
     const today = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0,10)
     if (today !== snapshot.value.dashboard.today.date) {
@@ -113,7 +120,8 @@ onUnmounted(() => {
       <a v-for="(name, key) in pages" :key="key" :href="'#/' + key"
          :aria-current="page === key ? 'page' : undefined"><Icon :name="key" />{{ name }}</a>
     </nav>
-    <div class="temporary">新版独立存档 · 保存在本机</div>
+    <a v-if="study?.deadline" class="temporary" href="#/reading"><b>考试计时中 · 返回答题</b></a>
+    <div v-else class="temporary">新版独立存档 · 保存在本机</div>
     <div v-if="study" class="streak"><Icon name="streak" />连续学习 <b>{{ study.streak }}</b> 天</div>
   </aside>
   <main :aria-busy="busy">
@@ -134,6 +142,7 @@ onUnmounted(() => {
             <dt>已掌握</dt><dd>{{ snapshot.dashboard.vocab.mastered }} 词</dd>
             <dt>待强化</dt><dd>{{ snapshot.dashboard.vocab.wrong }} 词</dd>
             <dt>今日阅读</dt><dd>{{ snapshot.dashboard.today.questions }} 题</dd>
+            <dt>已完成套卷</dt><dd>{{ snapshot.dashboard.reading.completed }} / {{ snapshot.dashboard.reading.total }} 套</dd>
             <dt>今日学习时长</dt><dd>{{ snapshot.dashboard.weekly.at(-1).minutes }} 分钟</dd>
           </dl>
         </section>

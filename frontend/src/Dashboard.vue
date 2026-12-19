@@ -3,9 +3,10 @@ import { computed } from 'vue'
 import Icon from './Icon.vue'
 import { reviewPlan } from './study.js'
 import { modes, suggestedWords } from './words.js'
+import { sectionTitle } from './reading.js'
 
 const props = defineProps({ data: Object, study: Object, days: Number })
-const answered = computed(() => Object.keys(props.study.answers).length)
+const answered = computed(() => Object.keys(props.study.deadline ? props.study.picks : props.study.answers).length)
 const reviews = computed(() => reviewPlan(props.data))
 const peak = computed(() => Math.max(...props.data.weekly.map(d => d.minutes)))
 const started = computed(() => props.study.done || props.study.word?.meaning ||
@@ -38,12 +39,12 @@ const started = computed(() => props.study.done || props.study.word?.meaning ||
     </section>
     <section class="panel paper">
       <h2>真题阅读</h2>
-      <div><h3>{{ study.label }}</h3>仔细阅读 · {{ study.passage.title }}</div>
+      <div><h3>{{ study.label }}</h3>{{ study.passage.kind==='careful' ? '仔细阅读 · ' : '' }}{{ sectionTitle(study.passage) }}</div>
       <label>已完成 {{ answered }} / {{ study.passage.questions.length }} 题
         <progress :value="answered" :max="study.passage.questions.length"></progress>
       </label>
       <a class="outline" href="#/reading">
-        {{ !answered ? '开始阅读' : answered === study.passage.questions.length ? '查看解析' : '继续阅读' }}
+        {{ study.deadline ? '继续考试' : !answered ? '开始阅读' : answered === study.passage.questions.length ? '查看解析' : '继续阅读' }}
         <Icon name="arrow" />
       </a>
     </section>

@@ -1,172 +1,255 @@
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import Icon from './Icon.vue'
-import LookupText from './LookupText.vue'
-import Definition from './Definition.vue'
-import { paragraphParts } from './study.js'
+import ReadingArticle from './ReadingArticle.vue'
+import ReadingIndex from './ReadingIndex.vue'
+import { clockText, sectionTitle } from './reading.js'
 
-const props = defineProps({ study: Object, busy: Boolean, library: Object })
-const definition = ref(null)
-const highlight = ref(false)
+const props = defineProps({ study:Object, busy:Boolean, library:Object })
 const emit = defineEmits(['act'])
-const passage = computed(() => props.study.passage)
-const papers = computed(() => props.study.papers)
-const paper = computed(() => papers.value.find(e => e.label === props.study.label))
+const view = ref('')
+const size = ref('中')
+const highlight = ref(false)
+const article = ref(null)
+const quiz = ref(null)
 const index = ref(0)
-const question = computed(() => passage.value.questions[index.value])
+const pending = ref({})
+const prompt = ref('')
+const minutes = ref('10')
+const now = ref(Date.now())
+let timer
+onMounted(() => { timer = setInterval(() => { now.value = Date.now() }, 500) })
+onUnmounted(() => clearInterval(timer))
+
+const passage = computed(() => props.study.passage)
+const paper = computed(() => props.study.papers.find(p => p.label === props.study.label))
+const section = computed(() => paper.value.sections.find(s => s.id === passage.value.id))
+const timed = computed(() => !!props.study.deadline)
+const remaining = computed(() => props.study.deadline - now.value/1000)
+const question = computed(() => passage.value.questions[index.value] || passage.value.questions[0])
 const result = computed(() => props.study.answers[question.value.num])
+const mistake = computed(() => props.study.mistakes.find(m => m.key === result.value?.key))
+const choices = computed(() => timed.value ? props.study.picks : {
+  ...pending.value, ...Object.fromEntries(Object.entries(props.study.answers).map(([k,r]) => [k,r.chosen])),
+})
+const picked = computed(() => choices.value[question.value.num])
+const left = computed(() => passage.value.questions.filter(q => !props.study.answers[q.num] && !choices.value[q.num]).length)
 const next = computed(() => {
-  const all = papers.value.flatMap(e => e.passages)
+  const all = props.study.papers.flatMap(e => e.sections)
   return all[all.findIndex(p => p.id === passage.value.id) + 1]
 })
-const text = ref(null)
-const quiz = ref(null)
-const tab = ref('')
-const large = ref(false)
-const paragraphs = computed(() => passage.value.paragraphs.map(p => paragraphParts(p, result.value?.evidence)))
+
+function go(action,value) {
+  prompt.value = ''
+  view.value = ''
+  emit('act',action,value)
+}
 
 function select(i) {
   index.value = i
-  quiz.value?.scrollTo(0, 0)
+  quiz.value?.scrollTo(0,0)
 }
-watch(() => passage.value.id, () => {
-  const i = passage.value.questions.findIndex(q => !props.study.answers[q.num])
-  select(Math.max(i, 0))
-  tab.value = ''
-  text.value?.scrollTo(0, 0)
-}, { immediate: true })
+function selectBlank(num) {
+  select(passage.value.questions.findIndex(q => q.num===num))
+}
+watch(() => [passage.value.id, props.study.retry, props.study.deadline, !!props.study.report].join(':'), () => {
+  select(Math.max(0, passage.value.questions.findIndex(q => !props.study.answers[q.num] && !props.study.picks[q.num])))
+  pending.value = {}
+  prompt.value = ''
+}, { immediate:true })
 
-async function locate() {
-  tab.value = ''
-  await nextTick()
-  const target = text.value.querySelector('mark') ||
-    text.value.children[result.value.evidence_paragraph - 1]
-  target?.scrollIntoView({ block: 'center' })
+// 已判错的词仍可用于其他空位，避免一次失误锁住后续正确答案。
+function used(letter) {
+  return passage.value.kind === 'cloze' && Object.entries(choices.value).some(([num,value]) =>
+    Number(num)!==question.value.num && value===letter && props.study.answers[num]?.correct !== false)
+}
+function choose(letter) {
+  if (props.busy || result.value) return
+  const num = question.value.num
+  const value = picked.value === letter ? '' : letter
+  if (timed.value) emit('act','pick',num+(value || '-'))
+  else if (passage.value.kind === 'careful') emit('act','answer',num+letter)
+  else pending.value[num] = value
+}
+function optionClass(letter) {
+  return { correct:result.value?.answer===letter, wrong:result.value && !result.value.correct && picked.value===letter,
+    chosen:!result.value && picked.value===letter }
 }
 </script>
 
 <template>
-  <div class="reader">
+  <ReadingIndex v-if="view" :study="study" :busy="busy" :view="view" @close="view=''"
+    @go="go" @act="(a,v) => emit('act',a,v)" />
+  <div v-else class="reader">
     <header>
-      <a href="#/home" aria-label="返回今日学习"><Icon name="back" /></a>
-      <select aria-label="选择套卷" :value="paper.passages[0].id" :disabled="busy"
-              @change="emit('act','open',$event.target.value)">
-        <option v-for="e in papers" :key="e.label" :value="e.passages[0].id">{{ e.label }}</option>
-      </select>
-      <h1>仔细阅读</h1><span>学习模式</span>
-      <button :aria-pressed="large" aria-label="放大正文" @click="large=!large">Aa</button>
+      <template v-if="!timed">
+        <button @click="view='papers'"><Icon name="back" /> 套卷总览</button>
+        <button @click="view='mistakes'">错题本 ({{ study.mistakes.length }})</button>
+      </template>
+      <h1>{{ study.label }}</h1>
+      <div class="tools">
+        <template v-if="timed">
+          <strong role="timer">剩余 {{ clockText(remaining) }}</strong>
+          <button class="primary" :disabled="busy" @click="prompt='submit'">交卷</button>
+        </template>
+        <template v-else-if="study.report">
+          <strong>答对 {{ study.report.correct }}/{{ study.report.total }} · 用时 {{ clockText(study.report.seconds) }}</strong>
+          <button :disabled="busy" @click="go('learn')">返回学习</button>
+        </template>
+        <template v-else-if="study.retry">
+          <strong>错题重练</strong>
+          <button @click="go('learn')">返回学习</button>
+        </template>
+        <template v-else>
+          <button v-if="section.tested" @click="go('report',passage.id)">最近成绩</button>
+          <button v-else-if="Object.keys(study.answers).length===passage.questions.length" @click="view='papers'">
+            本篇答对 {{ Object.values(study.answers).filter(r=>r.correct).length }} 题
+          </button>
+          <button class="outline" @click="prompt='exam'">考试模式</button>
+        </template>
+        <select v-model="size" aria-label="正文字号">
+          <option v-for="s in ['小','中','大']" :key="s" :value="s">字号{{ s }}</option>
+        </select>
+      </div>
     </header>
-    <div class="passages">
-      <button v-for="p in paper.passages" :key="p.id" :aria-pressed="passage.id === p.id"
-        :disabled="busy" @click="emit('act','open',p.id)">{{ p.title }}</button>
-      <label><input type="checkbox" v-model="highlight"> 标出未掌握词</label>
+    <div v-if="prompt" class="confirm panel">
+      <template v-if="prompt==='exam'">
+        <label>本篇限时 <select aria-label="本篇限时" v-model="minutes">
+          <option v-for="n in [5,10,15,20]" :key="n" :value="String(n)">{{ n }} 分钟</option>
+        </select></label>
+        <span>离开页面仍计时，到时自动交卷。</span>
+        <button class="primary" :disabled="busy" @click="go('exam',minutes)">开始考试</button>
+      </template>
+      <template v-else>
+        <span>{{ left ? '还有 ' + left + ' 题未答，未答题按错误计。' : '已全部作答。' }}交卷后统一判分。</span>
+        <button class="primary" :disabled="busy" @click="go('submit')">确认交卷</button>
+      </template>
+      <button @click="prompt=''">取消</button>
     </div>
-    <div class="panel columns" :class="{ large }">
-      <section class="left">
-        <article ref="text" tabindex="0" aria-label="阅读原文与辅助材料">
-          <template v-if="!tab">
-            <p v-for="(parts,i) in paragraphs" :key="i" lang="en">
-              <small>{{ String(i+1).padStart(2,'0') }}</small>
-              <component v-for="(part,j) in parts" :key="j" :is="j===1 ? 'mark' : 'span'"><LookupText
-                :text="part" :passage="passage.id" :library="library" :highlight="highlight"
-                :states="study.states" @lookup="entry => definition.show(entry)" /></component>
-            </p>
-          </template>
-          <div v-else-if="tab === '参考译文'">{{ passage.passage_zh }}</div>
-          <template v-else-if="tab === '重点词汇'">
-            <div v-for="v in passage.vocabulary" :key="v.word"><b>{{ v.word }}</b>　{{ v.meaning }}<br>{{ v.note }}</div>
-          </template>
-          <div v-else>{{ passage.long_sentence.sentence }}<br><br>{{ passage.long_sentence.analysis }}</div>
-        </article>
-        <div class="tabs">
-          <button v-for="t in ['参考译文','重点词汇','长难句']" :key="t" :aria-pressed="tab === t"
-            @click="tab = tab === t ? '' : t">{{ tab === t ? '返回原文' : t }}</button>
-        </div>
-      </section>
+    <div v-else class="sections">
+      <strong v-if="timed || study.retry">{{ sectionTitle(passage) }} · {{ timed ? '考试中' : '第 ' + study.retry + ' 题' }}</strong>
+      <template v-else>
+        <button v-for="s in paper.sections" :key="s.id" :aria-pressed="passage.id===s.id"
+                :disabled="busy" @click="go('open',s.id)">{{ sectionTitle(s) }}</button>
+      </template>
+      <label v-if="!timed"><input type="checkbox" v-model="highlight"> 标出未掌握词</label>
+      <span v-else>已答 {{ Object.keys(study.picks).length }} / {{ passage.questions.length }} 题</span>
+    </div>
+
+    <div class="panel columns" :class="{ large:size==='大', small:size==='小' }">
+      <ReadingArticle ref="article" :study="study" :library="library" :busy="busy" :question="question"
+        :result="result" :choices="choices" :highlight="highlight" @select="selectBlank" @act="(a,v) => emit('act',a,v)" />
       <section class="right">
         <div class="numbers">
-          <button v-for="(q,i) in passage.questions" :key="q.num" :aria-pressed="index === i"
-            :class="{ answered:study.answers[q.num] }" @click="select(i)">{{ q.num }}</button>
+          <button v-for="(q,i) in passage.questions" :key="q.num" :aria-pressed="index===i"
+            :class="{answered:choices[q.num],missed:study.answers[q.num]?.correct===false}" @click="select(i)">{{ q.num }}</button>
         </div>
         <div ref="quiz" class="quiz">
-          <h2 lang="en">{{ question.stem }}</h2>
-          <button v-for="(option,i) in question.options" :key="i" class="choice" :disabled="busy || !!result"
-            :class="{ correct:result?.answer === 'ABCD'[i], wrong:result && !result.correct && result.chosen === 'ABCD'[i] }"
-            @click="emit('act','answer',question.num + 'ABCD'[i])">
-            <span>{{ 'ABCD'[i] }}</span>{{ option }}
-            <b v-if="result?.answer === 'ABCD'[i]">✓</b>
-            <b v-else-if="result?.chosen === 'ABCD'[i]">×</b>
-          </button>
+          <h2 :lang="passage.kind==='cloze' ? 'zh-CN' : 'en'">{{ question.stem }}</h2>
+          <template v-if="passage.kind==='careful'">
+            <button v-for="(option,i) in question.options" :key="i" class="choice" :disabled="busy || !!result"
+              :class="optionClass('ABCD'[i])" @click="choose('ABCD'[i])">
+              <span>{{ 'ABCD'[i] }}</span>{{ option }}
+              <b v-if="result?.answer==='ABCD'[i]">✓</b><b v-else-if="result?.chosen==='ABCD'[i]">×</b>
+            </button>
+          </template>
+          <div v-else-if="passage.kind==='cloze'" class="bank">
+            <button v-for="w in passage.wordbank" :key="w.letter" :class="optionClass(w.letter)"
+              :disabled="busy || !!result || used(w.letter)" @click="choose(w.letter)">
+              <span>{{ w.letter }}</span> {{ w.word }}<small v-if="used(w.letter)"> ✓</small>
+            </button>
+          </div>
+          <template v-else>
+            <div class="letters">
+              <button v-for="letter in passage.labels" :key="letter" :class="optionClass(letter)"
+                :disabled="busy || !!result" @click="choose(letter)">{{ letter }}</button>
+            </div>
+            <button v-if="passage.labels.includes(picked)" class="jump" @click="article.locate(picked)">跳至 {{ picked }} 段 ›</button>
+          </template>
           <div v-if="result" class="feedback" role="status">
-            <strong>{{ result.correct ? '回答正确' : '正确答案 ' + result.answer }}</strong>
-            <button @click="locate">定位原文 ›</button>
+            <strong :class="{incorrect:!result.correct}">
+              {{ result.correct ? '回答正确' : (result.chosen==='未作答' ? '未作答，' : '')+'正确答案 '+result.answer }}
+            </strong>
+            <button @click="article.locate()">定位原文 ›</button>
             <p>{{ result.explanation }}</p>
+            <p v-if="result.distractors?.[result.chosen]">{{ result.distractors[result.chosen] }}</p>
+            <select v-if="mistake" aria-label="标注错因" :value="mistake.reason" :disabled="busy"
+              @change="emit('act','reason',mistake.key+'|'+$event.target.value)">
+              <option disabled value="">标注错因</option>
+              <option v-for="r in study.reasons" :key="r">{{ r }}</option>
+            </select>
           </div>
         </div>
-        <button v-if="index < passage.questions.length-1" class="primary" @click="select(index+1)">下一题 <Icon name="arrow" /></button>
-        <button v-else-if="next" class="primary" :disabled="busy" @click="emit('act','open',next.id)">下一篇 <Icon name="arrow" /></button>
-        <a v-else class="primary" href="#/home">返回首页</a>
+        <footer>
+          <button v-if="!timed && !result && passage.kind!=='careful'" class="primary" :disabled="busy || !picked"
+            @click="emit('act','answer',question.num+picked)">确认答案</button>
+          <button v-else-if="study.retry" class="outline" @click="view='mistakes'">返回错题本</button>
+          <button v-else-if="index < passage.questions.length-1" class="primary" @click="select(index+1)">下一题 <Icon name="arrow" /></button>
+          <button v-else-if="timed" class="primary" @click="prompt='submit'">检查并交卷</button>
+          <button v-else-if="next && !study.report" class="primary" :disabled="busy" @click="go('open',next.id)">下一篇 <Icon name="arrow" /></button>
+          <button v-else class="outline" @click="view='papers'">返回总览</button>
+          <button v-if="passage.kind==='cloze'" class="jump" @click="article.locate()">定位空位</button>
+        </footer>
       </section>
     </div>
-    <Definition ref="definition" :study="study" :busy="busy" @act="(a,v) => emit('act',a,v)" />
   </div>
 </template>
 
 <style scoped>
 .reader { display:flex; flex-direction:column; gap:.7em; height:calc(100dvh - 2 * var(--gap)); min-height:31em }
-header,.numbers,.tabs { display:flex; align-items:center; gap:.65em }
-header span { margin-left:auto; font-size:.9em }
-h1,select { font-size:1.12em }
-select { font-weight:600; border-color:transparent; background:transparent }
-.passages button,.numbers button,header button { border:1px solid #b8c7e4; background:white;
-  border-radius:.38em; padding:.23em 1em }
-.passages button:first-child { border-radius:.38em 0 0 .38em }
-.passages button:last-of-type { border-radius:0 .38em .38em 0 }
-.passages label { margin-left:1em; font-size:.85em; white-space:nowrap; cursor:pointer }
-.passages input { accent-color:var(--blue); vertical-align:middle }
-@media(max-width:570px) { .passages label { display:block; margin:.6em 0 0 } }
-.columns { flex:1; min-height:0; display:grid; grid-template-columns:54fr 46fr; overflow:hidden;
-  --body:1.12em }
-.columns.large { --body:1.38em }
-.left,.right { min-width:0; min-height:0; display:flex; flex-direction:column; gap:.9em; padding:1em 1.15em }
-.left { border-right:1px solid var(--line) }
-article,.quiz { flex:1; overflow:auto; scrollbar-width:thin; padding-right:.42em }
-article p,.quiz h2,.choice { font-family:Georgia,"Times New Roman",serif; font-size:var(--body); color:#101d38 }
-article p { position:relative; padding-left:1.95em; line-height:1.46; margin-bottom:1em }
-article div { white-space:pre-line; margin-bottom:1em; line-height:1.7; font-size:var(--body) }
-article small { position:absolute; left:0; top:.27em; font: .75em "Segoe UI",sans-serif; color:var(--muted) }
-mark { background:#fff0ac; color:inherit; border-radius:.15em }
-.tabs { border-top:1px solid var(--line); padding-top:.5em; font-size:.94em }
-.tabs [aria-pressed=true],.feedback button { color:var(--blue); text-decoration:underline }
-.numbers { gap:.4em }
-.numbers button { padding:.25em .65em; font-size:.92em }
+header,.tools,.numbers,.sections,.confirm,footer { display:flex; align-items:center; gap:.65em; flex-wrap:wrap }
+header { font-size:.9em }
+h1 { font-size:1.24em }
+.tools { margin-left:auto }
+header button:not(.primary),.numbers button,.sections button { border:1px solid #b8c7e4; background:white;
+  border-radius:.38em; padding:.28em .6em }
+.sections,.confirm { font-size:.9em }
+.sections label,.sections span { margin-left:auto }
+.sections input { accent-color:var(--blue); vertical-align:middle }
+.confirm { padding:.45em .8em }
+.columns { flex:1; min-height:0; display:grid; grid-template-columns:54fr 46fr; overflow:hidden; --body:1.12em }
+.columns.large { --body:1.32em }
+.columns.small { --body:.96em }
+.right { min-width:0; min-height:0; display:flex; flex-direction:column; gap:.8em; padding:1em 1.15em }
+.quiz { flex:1; overflow:auto; scrollbar-width:thin; padding-right:.42em }
+.numbers { gap:.32em }
+.numbers button { padding:.25em .43em; font-size:.86em }
 .answered { color:var(--blue); border-color:var(--blue) !important }
-.reader [aria-pressed=true]:not(.tabs button) { background:var(--blue); color:white; border-color:var(--blue) }
-.quiz h2 { margin:0 0 .7em }
-.choice { width:100%; display:flex; text-align:left; gap:.8em; align-items:baseline;
-  border:1px solid var(--line); padding:.42em .65em; border-radius:.5em; margin:.35em 0; line-height:1.3 }
-.choice:disabled { opacity:1 }
-.choice:enabled:hover,.correct { background:#e9eeff; border-color:#8698ff }
+.missed { color:#a32b1d; background:#fff3ef !important }
+.reader [aria-pressed=true] { background:var(--blue) !important; color:white; border-color:var(--blue) }
+.quiz h2,.choice { font-family:Georgia,"Times New Roman",serif; font-size:var(--body); color:#101d38 }
+.quiz h2 { margin:0 0 .6em }
+.choice,.letters button,.bank button { border:1px solid var(--line); border-radius:.5em; line-height:1.3 }
+.choice { width:100%; display:flex; text-align:left; gap:.8em; align-items:baseline; padding:.42em .65em; margin:.35em 0 }
+.choice:disabled,.letters button:disabled,.bank button:disabled { opacity:1 }
+.quiz button:enabled:hover,.chosen,.correct { background:#e9eeff; border-color:#8698ff }
 .choice b { margin-left:auto; color:#147647 }
 .wrong { background:#fff2ef; border-color:#e49c97 }
 .wrong b { color:#aa2424 }
+.bank,.letters { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.4em; font-size:.9em }
+.bank button { text-align:left; padding:.42em .58em; overflow-wrap:anywhere }
+.bank button:has(small) { background:#eff2f7; color:#697389 }
+.bank span { color:var(--muted);font-size:.86em }
+.letters { grid-template-columns:repeat(6,1fr) }
+.letters button { padding:.55em 0 }
+.jump,.feedback button { color:var(--blue); text-decoration:underline }
+.jump { margin:.35em 0 }
 .feedback { margin-top:1em; font-size:.92em; line-height:1.7 }
 .feedback strong { color:#176437; background:#e9f7ec; padding:.25em .45em; margin-right:.65em }
-.feedback p { margin-top:.5em; color:var(--ink) }
-.primary { align-self:flex-start; min-width:10em }
+.feedback .incorrect { color:#972920; background:#fff0ec }
+.feedback p { margin:.5em 0; color:var(--ink) }
+.primary { min-width:6em }
 @media(max-width:960px) {
-  .reader { height:calc(100dvh - 8em) }
+  .reader { height:calc(100dvh - 10em) }
 }
 @media(max-width:760px) {
-  .reader { height:auto }
-  header { gap:.3em }
-  header span,h1 { display:none }
-  header button { margin-left:auto; padding:.25em .6em }
-  select { font-size:1em }
+  .reader { height:auto; gap:.55em }
   .columns { display:block }
-  .left { height:46dvh; border:0; border-bottom:1px solid var(--line) }
-  .left,.right { padding:.75em }
-  .tabs,.numbers { justify-content:space-between; gap:.1em }
+  .right { padding:.75em }
   .quiz { overflow:visible }
+  header,.sections,.numbers { gap:.25em; font-size:.84em }
+  .tools { margin:0 }
+  header button:not(.primary),.sections button { padding:.38em .42em }
+  .sections label { margin-left:0 }
 }
 </style>

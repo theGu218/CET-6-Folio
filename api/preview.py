@@ -6,9 +6,9 @@ from uuid import uuid4
 from fastapi import FastAPI, HTTPException, Request, Response
 
 import content
+from api.reading import ReadingPractice
 from content.word_forms import EXCLUDE, form_index, passages
 from repositories.store import ProgressStore, today_str
-from services.reading_service import ReadingService
 from services.vocabulary_service import ReviewSession, VocabularyService
 
 
@@ -29,7 +29,7 @@ def valid_checkpoint(saved):
                 and isinstance(saved["repeats"], dict)
                 and all(type(n) is int and 0 <= n <= 3 for n in saved["repeats"].values())
                 and isinstance(saved["choices"], dict)
-                and all(isinstance(rows, dict) and all(v in ("A", "B", "C", "D") for v in rows.values())
+                and all(isinstance(rows, dict) and all(isinstance(v, str) for v in rows.values())
                         for rows in saved["choices"].values()))
     except (KeyError, TypeError, ValueError):
         return False
@@ -39,16 +39,10 @@ class Practice:
     def __init__(self, store):
         self.store = store
         self.vocab = VocabularyService(content.vocabulary(), store)
-        self.reading = ReadingService(content.reading(), store)
-        self.papers = [
-            {"label": e["label"], "passages": [
-                {"id": p["id"], "title": p["title"]} for p in e["careful"]
-            ]} for e in self.reading.exams
-        ]
-        self.passages = {p["id"]: (e, p) for e in self.reading.exams for p in e["careful"]}
+        exams = content.reading()
         self.originals = {
             pid: {"label": e["label"], "section": section, "paragraphs": paragraphs}
-            for e in self.reading.exams for pid, section, paragraphs in passages(e)
+            for e in exams for pid, section, paragraphs in passages(e)
         }
         self.library = {
             "words": {item["word"]: item for item in self.vocab.words},
@@ -58,10 +52,7 @@ class Practice:
         if not valid_checkpoint(self.saved):
             store.load_error = "新版进度格式有误，原存档已保留。"
             self.saved = {}
-        self.selected = self.saved.get("selected", "")
-        if self.selected not in self.passages:
-            self.selected = next(iter(self.passages))
-        self.choices = self.saved.get("choices", {})
+        self.reading = ReadingPractice(exams, store, self.saved)
         self.day = None
 
     def start(self, mode, *, new_day=False):
@@ -104,7 +95,7 @@ class Practice:
             "pending": [w["word"] for w in self.session.pending],
             "repeats": self.session.repeats.copy(),
             "detail": self.detail["word"] if self.detail else "",
-            "selected": self.selected, "choices": self.choices,
+            **self.reading.checkpoint(),
         }
         self.store.data["study_v3"] = self.saved
 
@@ -130,10 +121,6 @@ class Practice:
             if self.detail:
                 card.update(meaning=word["meaning"], notes=word["exam_notes"],
                             next_review=self.vocab.state(word["word"])["next_review"])
-        exam, passage = self.passages[self.selected]
-        questions = [{k: q[k] for k in ("num", "stem", "options")} for q in passage["questions"]]
-        answers = self.choices.get(self.selected, {})
-        grades = self.reading.grade_careful(exam["id"], self.selected, answers)
         fields = ("status", "needs_review", "reduced", "next_review", "wrong_count", "seen")
         states = {w: {key: row.get(key) for key in fields}
                   for w, row in self.store.data["words"].items()}
@@ -145,26 +132,8 @@ class Practice:
             "revision": self.revision, "streak": self.streak(),
             "word": card, "starred": bool(word and self.store.is_starred(word["word"])),
             "done": self.total - len(self.session.pending), "total": self.total,
-            "canUndo": self.can_undo, "papers": self.papers, "label": exam["label"],
-            "passage": {**passage, "questions": questions},
-            "answers": {r["qid"]: r for r in grades if r["qid"] in answers},
+            "canUndo": self.can_undo, **self.reading.snapshot(),
         }
-
-    def prepare_answer(self, value):
-        exam, passage = self.passages[self.selected]
-        number, choice = value[:-1], value[-1:]
-        if not choice or choice not in "ABCD" or not any(
-                str(q["num"]) == number for q in passage["questions"]):
-            raise HTTPException(400, "题号或选项无效。")
-        if number in self.choices.get(self.selected, {}):
-            raise HTTPException(409, "此题已作答，请刷新查看解析。")
-        results = self.reading.grade_careful(exam["id"], self.selected, {number: choice})
-        result = next(r for r in results if r["qid"] == number)
-        def record():
-            self.store.record_answer(result["key"], result["prompt"], result["answer"], choice,
-                                     result["correct"], "仔细阅读", exam_id=exam["id"], qid=number)
-            self.choices.setdefault(self.selected, {})[number] = choice
-        return record
 
     def prepare_plan(self, value):
         try:
@@ -209,10 +178,8 @@ class Practice:
             if action == "bookmark":
                 return lambda: self.vocab.toggle_star(value)
             return lambda: self.set_reduced(value, action == "markReduced")
-        if action == "open" and value in self.passages:
-            return lambda: setattr(self, "selected", value)
-        if action == "answer":
-            return self.prepare_answer(value)
+        if action in ("open", "answer", "exam", "pick", "submit", "learn", "report", "retry", "reason"):
+            return self.reading.prepare(action, value)
         if action == "star" and (self.detail or current):
             return lambda: self.vocab.toggle_star((self.detail or current)["word"])
         if action == "undo" and self.can_undo:
@@ -246,6 +213,18 @@ def mount_preview(app: FastAPI, store: ProgressStore):
         if store.load_error or store.save_failed:
             raise HTTPException(503, "新版进度读写失败。请检查磁盘空间和其他窗口，关闭重复服务后重新启动。")
 
+    def sync():
+        ensure_available()
+        practice.refresh_day()
+        if practice.reading.expired():
+            with store.batch():
+                practice.reading.submit()
+                practice.checkpoint()
+            ensure_available()
+            practice.revision = uuid4().hex
+            return True
+        return False
+
     @app.get("/api/preview/library")
     def library():
         return practice.library
@@ -260,8 +239,7 @@ def mount_preview(app: FastAPI, store: ProgressStore):
     def resume(response: Response):
         response.headers["Cache-Control"] = "no-store"
         with store.lock:
-            ensure_available()
-            practice.refresh_day()
+            sync()
             return practice.snapshot()
 
     @app.post("/api/preview")
@@ -269,8 +247,8 @@ def mount_preview(app: FastAPI, store: ProgressStore):
         if request.headers.get("x-coach") != "study":
             raise HTTPException(403, "请从本地学习页操作。")
         with store.lock:
-            ensure_available()
-            practice.refresh_day()
+            if sync() and data.get("action") == "submit":
+                return practice.snapshot()
             if data.get("revision") != practice.revision:
                 raise HTTPException(409, "进度已更新，请重新加载。")
             value = data.get("value", "")

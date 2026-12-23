@@ -183,7 +183,7 @@ class VocabularyService:
         if mode not in ("daily", "review", "new"):
             raise ValueError("未知的学习队列")
         today = date.today().isoformat()
-        activity = self.store.activity_today()
+        activity = self.store.data["activity"].get(today, {})
         settings = self.store.settings
         result = []
         if mode != "new":

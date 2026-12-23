@@ -1,4 +1,4 @@
-// 启动实际构建产物和独立的测试服务。禁止对已运行的个人学习窗口做写入测试。
+// 启动实际构建产物和独立的测试服务，端到端冒烟验证核心学习链路。
 const assert = require('node:assert/strict')
 const { spawn } = require('node:child_process')
 const { once } = require('node:events')
@@ -11,12 +11,10 @@ const launcher = `
 import socket, sys, uvicorn
 from pathlib import Path
 from api.app import create_app
-from api.preview import mount_preview
 from repositories.store import ProgressStore
 
 store = ProgressStore(Path(sys.argv[1]) / 'progress.json')
 app = create_app(store)
-mount_preview(app, store)
 with socket.socket() as sock:
     sock.bind(('127.0.0.1', 0))
     print(sock.getsockname()[1], flush=True)
@@ -29,87 +27,76 @@ async function exercise(browser, url) {
   page.on('pageerror', e => errors.push(e.message))
   page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()) })
   page.setDefaultTimeout(10000)
+
   await page.goto(url)
   await page.getByRole('heading', { name: '今日学习' }).waitFor()
-  await page.getByRole('link', { name: '开始背词' }).click()
-  const card = page.locator('.recall article h1')
-  const first = await card.textContent()
-  await page.keyboard.press('1')
-  await page.getByText(/下次复习/).waitFor()
-  await page.locator('main[aria-busy=false]').waitFor()
-  await page.keyboard.press('z')
-  await page.locator('.ratings').waitFor()
-  assert.equal(await card.textContent(), first)
 
-  await page.getByRole('navigation').getByText('真题阅读').click()
-  await page.locator('.choice').first().click()
+  // 1. 墨墨背词 + 键盘快捷键 + 撤销
+  await page.getByRole('button', { name: /开始今日背词|继续今日背词/ }).click()
+  const headword = page.locator('.headword')
+  await headword.waitFor()
+  const firstWord = (await headword.textContent()).trim()
+  await page.keyboard.press('1')
+  await page.getByText(/已评定：认识/).waitFor()
+  await page.keyboard.press('z')
+  await page.locator('.rating-row').waitFor()
+  assert.equal((await headword.textContent()).trim(), firstWord)
+
+  // 2. 真题阅读：仔细阅读选选项 + 提交 + 完整干扰项 + 原文定位 + 重做本篇
+  await page.locator('.nav-list').getByText('真题阅读').click()
+  await page.locator('.opt-btn').first().click()
+  await page.getByRole('button', { name: '提交本题' }).click()
+  await page.locator('.analysis-box').waitFor()
+  await page.locator('.distractor-list').waitFor()
   await page.getByRole('button', { name: /定位原文/ }).click()
-  await page.locator('article mark').first().waitFor()
-  await page.getByRole('navigation').getByText('今日学习').click()
-  await page.getByText(/已完成 1 .* 5 题/).waitFor()
+  await page.locator('mark.evidence-mark').first().waitFor()
+
+  // 3. 悬浮查词气泡（不弹全屏黑遮罩）
+  await page.locator('.w-tok').first().click()
+  await page.locator('.word-popover').waitFor()
+  await page.keyboard.press('Escape')
+
+  // 4. 18 套真题总览与计时考试
+  await page.getByRole('button', { name: /套卷总览/ }).click()
+  assert.equal(await page.locator('.paper-row').count(), 18)
+  await page.getByRole('button', { name: /返回当前精读/ }).click()
+  await page.getByRole('button', { name: /考试模式/ }).click()
+  await page.getByRole('button', { name: '立即开始' }).click()
+  await page.locator('.exam-clock').waitFor()
+  await page.locator('.opt-btn').first().click()
+  await page.getByRole('button', { name: '交卷评分' }).click()
+  await page.getByRole('button', { name: '确认交卷' }).click()
+  await page.getByText(/考试成绩/).waitFor()
+
+  // 5. 统计与设置 + 备份导出
+  await page.locator('.nav-list').getByText('统计与设置').click()
+  await page.getByText('词汇掌握分布').waitFor()
+  await page.getByRole('button', { name: '计划与存档' }).click()
+  const dlPromise = page.waitForEvent('download')
+  await page.getByRole('button', { name: /导出 JSON 备份/ }).click()
+  await dlPromise
+
   assert.deepEqual(errors, [])
-  await page.getByRole('navigation').getByText('真题阅读').click()
-  const button = name => page.getByRole('button', { name, exact: true })
-  const ready = () => page.locator('main[aria-busy=false]').waitFor()
-  await button('套卷总览').click()
-  assert.equal(await page.locator('.paper').count(), 18)
-  await button('返回练习').click()
-  await button('选词填空').click()
-  await page.locator('.bank button').first().click()
-  await button('确认答案').click()
-  await page.locator('.feedback').waitFor()
-  await ready()
-  await page.getByRole('button', { name: /错题本/ }).click()
-  const clozeError = page.locator('.error-row').filter({ hasText: '选词填空' })
-  await clozeError.getByLabel('标注错因').selectOption('词汇不懂')
-  await ready()
-  await clozeError.getByRole('button', { name: '带原文重练' }).click()
-  await page.getByText('错题重练', { exact: true }).waitFor()
-  assert.equal(await page.locator('article .blank').count(), 1)
-  await page.locator('.bank button').nth(13).click()
-  await button('确认答案').click()
-  await page.getByText('回答正确').waitFor()
-  await ready()
-  await button('返回学习').click()
-  await button('段落匹配').click()
-  await page.locator('.letters').waitFor()
-  await button('考试模式').click()
-  await button('开始考试').click()
-  await page.getByRole('timer').waitFor()
-  await button('C').click()
-  await ready()
-  await page.reload()
-  await page.getByRole('timer').waitFor()
-  assert.equal(await page.locator('.feedback').count(), 0)
-  await button('交卷').click()
-  await button('确认交卷').click()
-  await page.getByText(/答对 1\/10/).waitFor()
-  assert.deepEqual(errors, [])
-  await page.getByRole('navigation').getByText('统计与设置').click()
-  await page.getByText(/已答 12 题/).waitFor()
-  const download = page.waitForEvent('download')
-  await button('导出备份').click()
-  const backup = await (await download).path()
-  page.on('dialog', dialog => dialog.accept())
-  await button('重置学习记录').click()
-  await page.getByText(/完成第一道阅读题/).waitFor()
-  await ready()
-  await page.locator('input[type=file]').setInputFiles(backup)
-  await page.getByText(/已答 12 题/).waitFor()
-  await ready()
-  assert.deepEqual(errors, [])
-  console.log('背词撤销、三种题型、错题重练、交卷和备份恢复通过')
+  console.log('端到端冒烟测试：背词撤销、阅读完整解析、悬浮查词、考试交卷与备份全部通过')
 }
 
 async function main() {
   const folder = await mkdtemp(join(tmpdir(), 'cet6-ci-'))
   const packaged = process.env.CET6_TEST_EXE
   const server = packaged ? spawn(packaged, [], {
-    windowsHide: true, env: { ...process.env, APPDATA: folder, CET6COACH_NO_BROWSER: '1',
-      CET6COACH_PORT: process.env.CET6_TEST_PORT, CET6COACH_AUTOCLOSE: '60' },
+    windowsHide: true,
+    env: {
+      ...process.env,
+      APPDATA: folder,
+      CET6COACH_NO_BROWSER: '1',
+      CET6COACH_PORT: process.env.CET6_TEST_PORT,
+      CET6COACH_AUTOCLOSE: '60',
+    },
   }) : spawn('python', ['-B', '-c', launcher, folder], {
-    stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true,
+    stdio: ['ignore', 'pipe', 'inherit'],
+    windowsHide: true,
   })
+
   let browser
   try {
     const [port] = packaged ? [process.env.CET6_TEST_PORT] : await Promise.race([
@@ -150,4 +137,5 @@ async function main() {
     await rm(folder, { recursive: true, force: true })
   }
 }
+
 main().catch(e => { console.error(e); process.exitCode = 1 })

@@ -1,0 +1,72 @@
+/**
+ * 文本处理、时间格式化与高亮切分工具函数（纯函数，可直接单测）
+ */
+
+export const VOCAB_MODES = {
+  daily: '今日背词',
+  review: '到期复习',
+  new: '只学新词',
+  wrong: '错词强化',
+  star: '生词复习',
+}
+
+export function clockText(seconds) {
+  const safe = Math.max(0, Math.ceil(Number(seconds) || 0))
+  const m = String(Math.floor(safe / 60)).padStart(2, '0')
+  const s = String(safe % 60).padStart(2, '0')
+  return `${m}:${s}`
+}
+
+export function formatDuration(seconds) {
+  const safe = Math.max(0, Math.round(Number(seconds) || 0))
+  const m = Math.floor(safe / 60)
+  const s = safe % 60
+  if (!m) return `${s} 秒`
+  return s ? `${m} 分 ${s} 秒` : `${m} 分钟`
+}
+
+export function cleanDisplayText(text) {
+  return (text || '')
+    .replace(/_([^_]+)_/g, '$1')
+    .replace(/([a-z)][.!?])(?=[A-Z])/g, '$1 ')
+}
+
+export function splitHighlight(sentence, target) {
+  const text = cleanDisplayText(sentence || '')
+  if (!target) return [text, '', '']
+  const idx = text.toLowerCase().indexOf(target.toLowerCase())
+  if (idx < 0) return [text, '', '']
+  return [text.slice(0, idx), text.slice(idx, idx + target.length), text.slice(idx + target.length)]
+}
+
+export function splitEvidenceParagraph(paragraph, evidence) {
+  if (!evidence) return [cleanDisplayText(paragraph)]
+  const idx = paragraph.indexOf(evidence)
+  if (idx < 0) return [cleanDisplayText(paragraph)]
+  const rawParts = [
+    paragraph.slice(0, idx),
+    evidence,
+    paragraph.slice(idx + evidence.length),
+  ]
+  return rawParts.map((part, i) => {
+    const needSpace = /[a-z)][.!?]$/.test(part) && /^[A-Z]/.test(rawParts[i + 1] || '')
+    return cleanDisplayText(part) + (needSpace ? ' ' : '')
+  })
+}
+
+export function splitClozePieces(text) {
+  return (text || '').split(/\{(\d+)\}/).map((piece, i) =>
+    i % 2 ? { num: Number(piece) } : { text: piece },
+  )
+}
+
+export function tokenizeWords(text) {
+  return (text || '').split(/(?<![a-z0-9])(air-condition[a-z]*|[a-z]+(?:-[a-z]+)?)(?![a-z0-9])/gi)
+}
+
+export function reviewTargetToday(vocab, today) {
+  const done = vocab?.reviews_today || 0
+  const due = vocab?.due || 0
+  const limit = today?.review_limit || 60
+  return Math.max(done, Math.min(limit, done + due))
+}

@@ -14,7 +14,6 @@ from fastapi import Request
 from fastapi.responses import StreamingResponse
 
 from api.app import create_app
-from api.preview import mount_preview
 from repositories.store import ProgressStore, resource_path, user_data_dir
 
 
@@ -63,7 +62,6 @@ def main():
         raise RuntimeError("未找到前端资源。请完整解压便携包，开发时请先构建前端。")
     store = ProgressStore(user_data_dir() / "v3" / "progress.json")
     app = create_app(store)
-    mount_preview(app, store)
     clients = Windows()
     app.state.desktop = True
 

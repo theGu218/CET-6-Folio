@@ -38,12 +38,24 @@ function showToast(text, type = 'info') {
   }, 3000)
 }
 
+function applyPage(nextKey) {
+  const valid = navItems.some((n) => n.key === nextKey)
+  const resolved = valid ? nextKey : 'home'
+  const prev = page.value
+  page.value = resolved
+  // 进入真题阅读工作台时默认收起侧栏，离开时自动恢复展开
+  if (resolved === 'reading' && prev !== 'reading') {
+    sidebarCollapsed.value = true
+  } else if (resolved !== 'reading' && prev === 'reading') {
+    sidebarCollapsed.value = false
+  }
+  const item = navItems.find((n) => n.key === resolved)
+  document.title = `CET-6 Coach · ${item?.label || '六级冲刺'}`
+}
+
 function syncHash() {
   const raw = location.hash.replace(/^#\/?/, '') || 'home'
-  const valid = navItems.some((n) => n.key === raw)
-  page.value = valid ? raw : 'home'
-  const item = navItems.find((n) => n.key === page.value)
-  document.title = `CET-6 Coach · ${item?.label || '六级冲刺'}`
+  applyPage(raw)
 }
 
 function navigate(target, params = {}) {
@@ -61,9 +73,13 @@ function navigate(target, params = {}) {
   if (location.hash !== `#/${target}`) {
     location.hash = `#/${target}`
   } else {
-    page.value = target
+    applyPage(target)
   }
   if (target === 'home') refreshDashboard()
+}
+
+function isDayStudied(day) {
+  return Boolean((day?.minutes || 0) > 0 || (day?.words || 0) > 0 || (day?.questions || 0) > 0)
 }
 
 async function refreshDashboard() {
@@ -150,21 +166,20 @@ onUnmounted(() => {
 
 <template>
   <div class="app-layout" :class="{ collapsed: sidebarCollapsed }">
-    <!-- 左侧可收起导航栏 -->
+    <!-- 左侧暖纸可收起导航栏 -->
     <aside class="sidebar">
       <div class="sidebar-top">
         <a class="brand" href="#/home" @click.prevent="navigate('home')">
-          <div class="brand-logo">
-            <img src="./book.svg?no-inline" alt="" />
-          </div>
+          <div class="brand-logo" aria-hidden="true">6</div>
           <div v-if="!sidebarCollapsed" class="brand-text">
             <strong>CET-6 Coach</strong>
-            <small>六级背词 · 真题精读</small>
+            <small>六级词汇·真题精读</small>
           </div>
         </a>
         <button
           class="collapse-btn"
           :title="sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'"
+          :aria-label="sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'"
           @click="sidebarCollapsed = !sidebarCollapsed"
         >
           <Icon name="sidebar" :size="16" />
@@ -181,7 +196,7 @@ onUnmounted(() => {
           @click="navigate(item.key)"
         >
           <Icon :name="item.icon" :size="18" />
-          <span v-if="!sidebarCollapsed">{{ item.label }}</span>
+          <span :class="{ 'sr-only': sidebarCollapsed }">{{ item.label }}</span>
         </button>
       </nav>
 
@@ -192,21 +207,38 @@ onUnmounted(() => {
           @click="navigate('reading', { passageId: activeExam.passage_id })"
         >
           <Icon name="clock" :size="15" />
-          <span v-if="!sidebarCollapsed">考试计时中 · 返回</span>
+          <span :class="{ 'sr-only': sidebarCollapsed }">考试计时中 · 返回</span>
         </button>
 
-        <div v-if="dashboard" class="streak-box" :title="`连续学习 ${dashboard.streak} 天`">
-          <Icon name="flame" :size="16" class="flame-icon" />
-          <span v-if="!sidebarCollapsed">
-            连续学习 <strong>{{ dashboard.streak }}</strong> 天
-          </span>
-          <strong v-else>{{ dashboard.streak }}</strong>
+        <div v-if="dashboard" class="streak-panel" :title="`连续学习 ${dashboard.streak} 天`">
+          <template v-if="!sidebarCollapsed">
+            <div class="streak-line">
+              <span>连续学习</span>
+              <strong class="num">{{ dashboard.streak }}</strong>
+              <span>天</span>
+            </div>
+            <div v-if="dashboard.weekly?.length === 7" class="streak-bars" aria-hidden="true">
+              <span
+                v-for="(day, idx) in dashboard.weekly"
+                :key="day.date"
+                class="streak-bar"
+                :class="{
+                  today: idx === 6,
+                  done: idx !== 6 && isDayStudied(day),
+                }"
+              ></span>
+            </div>
+          </template>
+          <div v-else class="streak-mini">
+            <Icon name="flame" :size="15" />
+            <strong class="num">{{ dashboard.streak }}</strong>
+          </div>
         </div>
       </div>
     </aside>
 
     <!-- 主工作区 -->
-    <main class="main-stage">
+    <main class="main-stage" :class="{ 'is-reading': page === 'reading' }">
       <section v-if="error && !dashboard" class="card err-box">
         <Icon name="alert" :size="28" class="err-icon" />
         <h2>暂时无法连接本地学习服务</h2>
@@ -256,7 +288,7 @@ onUnmounted(() => {
       </template>
     </main>
 
-    <!-- 右上角轻量提示 Toast -->
+    <!-- 轻量提示 Toast -->
     <transition name="toast-fade">
       <div v-if="toast.show" class="toast" :class="toast.type" role="status">
         {{ toast.text }}
@@ -275,55 +307,67 @@ onUnmounted(() => {
   position: fixed;
   inset: 0 auto 0 0;
   width: var(--sidebar-width);
-  background: var(--surface);
+  background: var(--bg);
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  padding: 16px 12px;
-  transition: width 0.2s ease;
+  padding: 28px 18px 22px;
+  transition: width 0.2s ease, padding 0.2s ease;
   z-index: 20;
 }
 
 .app-layout.collapsed .sidebar {
-  width: 68px;
-  padding: 16px 10px;
+  width: var(--sidebar-rail);
+  padding: 22px 12px 20px;
 }
 
 .sidebar-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  padding: 2px 4px 16px;
-  border-bottom: 1px solid var(--border);
+  gap: 8px;
+  padding-bottom: 22px;
 }
 
 .app-layout.collapsed .sidebar-top {
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
+  padding-bottom: 18px;
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 11px;
   min-width: 0;
 }
 
 .brand-logo {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   border-radius: 9px;
-  background: var(--primary-soft);
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  background: var(--ink);
+  color: var(--surface);
+  display: grid;
+  place-items: center;
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: 19px;
+  line-height: 1;
+  position: relative;
   flex: none;
+  padding-bottom: 2px;
 }
 
-.brand-logo img {
-  width: 22px;
-  height: 22px;
+.brand-logo::after {
+  content: "";
+  position: absolute;
+  left: 7px;
+  right: 7px;
+  bottom: 6px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--marker);
 }
 
 .brand-text {
@@ -333,15 +377,18 @@ onUnmounted(() => {
 }
 
 .brand-text strong {
-  font-size: 15px;
-  font-weight: 800;
+  font-family: var(--font-serif);
+  font-size: 17px;
+  font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--ink);
+  line-height: 1.2;
   white-space: nowrap;
 }
 
 .brand-text small {
-  font-size: 11px;
+  margin-top: 2px;
+  font-size: 11.5px;
   color: var(--muted);
   white-space: nowrap;
 }
@@ -349,12 +396,13 @@ onUnmounted(() => {
 .collapse-btn {
   width: 28px;
   height: 28px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   color: var(--muted);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 
 .collapse-btn:hover {
@@ -363,7 +411,6 @@ onUnmounted(() => {
 }
 
 .nav-list {
-  margin-top: 14px;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -371,17 +418,19 @@ onUnmounted(() => {
 
 .nav-item {
   width: 100%;
-  height: 42px;
+  height: 40px;
   padding: 0 12px;
-  border-radius: 10px;
+  border-radius: 9px;
+  border: 1px solid transparent;
   display: flex;
   align-items: center;
   gap: 11px;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--ink-secondary);
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
   white-space: nowrap;
+  position: relative;
 }
 
 .app-layout.collapsed .nav-item {
@@ -395,16 +444,31 @@ onUnmounted(() => {
 }
 
 .nav-item.active {
-  background: var(--primary-soft);
-  color: var(--primary);
+  background: var(--surface);
+  border-color: var(--border);
+  box-shadow: var(--shadow-sm);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .sidebar-bottom {
   margin-top: auto;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding-top: 12px;
+  gap: 12px;
+  padding-top: 16px;
   border-top: 1px solid var(--border);
 }
 
@@ -415,39 +479,83 @@ onUnmounted(() => {
   gap: 6px;
   padding: 8px 10px;
   border-radius: 9px;
-  background: var(--red-soft);
+  background: var(--surface);
   color: var(--red);
   border: 1px solid var(--red-border);
   font-size: 12.5px;
-  font-weight: 700;
+  font-weight: 600;
+  transition: background-color 0.15s ease;
 }
 
-.streak-box {
+.exam-alert-pill:hover {
+  background: var(--red-soft);
+}
+
+.streak-panel {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 8px 10px;
-  border-radius: 9px;
-  background: var(--surface-subtle);
+  flex-direction: column;
+  gap: 9px;
+  padding: 2px 4px;
+}
+
+.streak-line {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
   font-size: 13px;
   color: var(--ink-secondary);
 }
 
-.flame-icon {
-  color: #ea580c;
+.streak-line strong {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1;
+}
+
+.streak-bars {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 5px;
+}
+
+.streak-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--border);
+}
+
+.streak-bar.done {
+  background: var(--ink);
+}
+
+.streak-bar.today {
+  background: var(--marker);
+}
+
+.streak-mini {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  color: var(--ink-secondary);
+  font-size: 13px;
 }
 
 .main-stage {
   flex: 1;
   min-width: 0;
   margin-left: var(--sidebar-width);
-  padding: 24px 28px;
-  transition: margin-left 0.2s ease;
+  padding: 38px 48px;
+  transition: margin-left 0.2s ease, padding 0.2s ease;
+}
+
+.main-stage.is-reading {
+  padding: 20px 28px;
 }
 
 .app-layout.collapsed .main-stage {
-  margin-left: 68px;
+  margin-left: var(--sidebar-rail);
 }
 
 .loading-stage,
@@ -463,19 +571,23 @@ onUnmounted(() => {
   gap: 12px;
 }
 
+.err-box {
+  border-color: var(--red-border);
+}
+
 .err-icon {
   color: var(--red);
 }
 
 .toast {
   position: fixed;
-  right: 22px;
-  bottom: 22px;
+  right: 24px;
+  bottom: 24px;
   z-index: 80;
   padding: 10px 18px;
-  border-radius: 10px;
-  background: #0f172a;
-  color: #ffffff;
+  border-radius: var(--radius-md);
+  background: var(--ink);
+  color: var(--surface);
   font-size: 13.5px;
   font-weight: 500;
   box-shadow: var(--shadow-float);
@@ -493,17 +605,17 @@ onUnmounted(() => {
 .toast-fade-enter-from,
 .toast-fade-leave-to {
   opacity: 0;
-  transform: translateY(8px);
+  transform: translateY(4px);
 }
 
 @media (max-width: 820px) {
   .sidebar {
-    width: 68px;
-    padding: 12px 8px;
+    width: var(--sidebar-rail);
+    padding: 18px 10px;
   }
   .main-stage {
-    margin-left: 68px;
-    padding: 16px;
+    margin-left: var(--sidebar-rail);
+    padding: 20px;
   }
 }
 </style>

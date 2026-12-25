@@ -1,4 +1,4 @@
-/* CET-6 Coach 3.0 现代护眼设计系统 */
+/* CET-6 Coach 前端设计系统：纸 · 墨 · 荧光笔 */
 *,
 *::before,
 *::after {
@@ -6,42 +6,63 @@
 }
 
 :root {
-  --bg: #f4f6fa;
-  --surface: #ffffff;
-  --surface-subtle: #f8fafd;
-  --ink: #0f172a;
-  --ink-secondary: #334155;
-  --muted: #64748b;
-  --border: #e2e8f0;
-  --border-strong: #cbd5e1;
+  /* —— 纸 —— */
+  --bg: #F5F3EE;
+  --surface: #FFFEFB;
+  --surface-subtle: #EFECE5;
 
-  --primary: #3b5bdb;
-  --primary-hover: #2f4cc0;
-  --primary-soft: #eef2ff;
-  --primary-ring: rgba(59, 91, 219, 0.22);
+  /* —— 墨 —— */
+  --ink: #1D1C1A;
+  --ink-secondary: #4A4741;
+  --ink-reading: #2A2925;
+  --muted: #8A857B;
 
-  --green: #15803d;
-  --green-soft: #ecfdf5;
-  --green-border: #bbf7d0;
+  /* —— 线 —— */
+  --border: #E5E0D5;
+  --border-strong: #D5CEBF;
 
-  --amber: #b45309;
-  --amber-soft: #fffbeb;
-  --amber-border: #fde68a;
+  /* —— 主色 = 墨（保留旧变量名自动换肤） —— */
+  --primary: #1D1C1A;
+  --primary-hover: #33312D;
+  --primary-soft: #EFECE5;
+  --primary-ring: rgba(29, 28, 26, 0.18);
 
-  --red: #be123c;
-  --red-soft: #fff1f2;
-  --red-border: #fecdd3;
+  /* —— 荧光笔 —— */
+  --marker: #F7DA7A;
+  --marker-soft: #FBEFC4;
+  --marker-strong: #E2BE50;
 
+  /* —— 语义色：低饱和纸墨风 —— */
+  --green: #4E7A5B;
+  --green-soft: #EEF3EC;
+  --green-border: #C7D6C8;
+
+  --amber: #A9772A;
+  --amber-soft: #F7F0E1;
+  --amber-border: #E3D2AE;
+
+  --red: #B0523C;
+  --red-soft: #F7ECE8;
+  --red-border: #E2C2B8;
+
+  /* —— 形状 —— */
   --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
-  --shadow-card: 0 1px 3px rgba(15, 23, 42, 0.04), 0 6px 20px rgba(15, 23, 42, 0.03);
-  --shadow-float: 0 10px 30px rgba(15, 23, 42, 0.12), 0 2px 8px rgba(15, 23, 42, 0.06);
+  --radius-md: 10px;
+  --radius-lg: 14px;
 
-  --sidebar-width: 224px;
-  --font-sans: "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
-  --font-serif: Georgia, "Cambria", "Times New Roman", serif;
+  /* —— 阴影：卡片几乎无阴影，仅浮层保留层次 —— */
+  --shadow-sm: 0 1px 2px rgba(29, 28, 26, 0.04);
+  --shadow-card: 0 1px 2px rgba(29, 28, 26, 0.03);
+  --shadow-float: 0 10px 30px rgba(29, 28, 26, 0.16), 0 2px 6px rgba(29, 28, 26, 0.06);
+
+  /* —— 布局 —— */
+  --sidebar-width: 232px;
+  --sidebar-rail: 68px;
+
+  /* —— 字体（仅用 Windows 自带字体，不引入外部字体） —— */
+  --font-sans: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  --font-serif: Georgia, Cambria, "Times New Roman", "Microsoft YaHei UI", serif;
+  --font-num: Cambria, Georgia, serif;
 }
 
 html,
@@ -88,85 +109,74 @@ a {
 }
 
 :focus-visible {
-  outline: 2px solid var(--primary);
+  outline: 2px solid var(--ink);
   outline-offset: 2px;
 }
 
-/* 通用卡片与按钮 */
+/* 卡片：细边框，几乎无阴影 */
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-card);
+  box-shadow: none;
 }
 
+/* 按钮 */
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 38px;
-  padding: 0 16px;
-  border-radius: var(--radius-sm);
+  height: 40px;
+  padding: 0 18px;
+  border-radius: var(--radius-md);
   font-size: 14px;
   font-weight: 600;
   border: 1px solid var(--border-strong);
   background: var(--surface);
-  color: var(--ink-secondary);
+  color: var(--ink);
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
   white-space: nowrap;
 }
 
 .btn:enabled:hover {
   background: var(--surface-subtle);
-  border-color: #94a3b8;
+  border-color: var(--border-strong);
   color: var(--ink);
 }
 
 .btn:enabled:active {
-  transform: translateY(0.5px);
+  transform: translateY(1px);
 }
 
 .btn-primary {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: #ffffff;
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #FFFEFB;
 }
 
 .btn-primary:enabled:hover {
   background: var(--primary-hover);
   border-color: var(--primary-hover);
-  color: #ffffff;
+  color: #FFFEFB;
 }
 
 .btn-soft {
-  background: var(--primary-soft);
+  background: var(--surface-subtle);
   border-color: transparent;
-  color: var(--primary);
+  color: var(--ink);
 }
 
 .btn-soft:enabled:hover {
-  background: #e0e7ff;
+  background: #E6E2D9;
   border-color: transparent;
-  color: var(--primary-hover);
-}
-
-.btn-danger {
-  background: var(--red-soft);
-  border-color: var(--red-border);
-  color: var(--red);
-}
-
-.btn-danger:enabled:hover {
-  background: #ffe4e6;
-  border-color: #fda4af;
-  color: #9f1239;
+  color: var(--ink);
 }
 
 .btn-ghost {
   border-color: transparent;
   background: transparent;
-  color: var(--muted);
+  color: var(--ink-secondary);
 }
 
 .btn-ghost:enabled:hover {
@@ -175,17 +185,30 @@ a {
   color: var(--ink);
 }
 
+.btn-danger {
+  background: var(--surface);
+  border-color: var(--red-border);
+  color: var(--red);
+}
+
+.btn-danger:enabled:hover {
+  background: var(--red-soft);
+  border-color: var(--red-border);
+  color: var(--red);
+}
+
 .btn-sm {
   height: 32px;
   padding: 0 12px;
   font-size: 13px;
+  border-radius: var(--radius-sm);
 }
 
 .btn-lg {
-  height: 44px;
+  height: 46px;
   padding: 0 22px;
   font-size: 15px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
 }
 
 /* 输入控件 */
@@ -204,7 +227,7 @@ a {
 .input:focus,
 .select:focus {
   outline: none;
-  border-color: var(--primary);
+  border-color: var(--ink);
   box-shadow: 0 0 0 3px var(--primary-ring);
 }
 
@@ -214,66 +237,63 @@ a {
   font-size: 13px;
 }
 
-/* 标签徽章 */
+/* 安静的标签 */
 .badge {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 9px;
+  height: 24px;
+  padding: 0 10px;
   border-radius: 999px;
   font-size: 12px;
-  font-weight: 600;
-  line-height: 1.5;
+  font-weight: 500;
+  line-height: 1;
   background: var(--surface-subtle);
-  color: var(--muted);
-  border: 1px solid var(--border);
+  color: var(--ink-secondary);
+  border: 0;
 }
 
 .badge-primary {
-  background: var(--primary-soft);
-  color: var(--primary);
-  border-color: #dbe4ff;
+  background: var(--surface-subtle);
+  color: var(--ink-secondary);
 }
 
 .badge-green {
   background: var(--green-soft);
   color: var(--green);
-  border-color: var(--green-border);
 }
 
 .badge-amber {
   background: var(--amber-soft);
   color: var(--amber);
-  border-color: var(--amber-border);
 }
 
 .badge-red {
   background: var(--red-soft);
   color: var(--red);
-  border-color: var(--red-border);
 }
 
-/* 精致进度条 */
+/* 纯色进度条（无渐变） */
 .progress-track {
   width: 100%;
-  height: 7px;
-  border-radius: 999px;
-  background: #e8eef7;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface-subtle);
   overflow: hidden;
 }
 
 .progress-fill {
   height: 100%;
-  border-radius: 999px;
-  background: linear-gradient(90deg, #4c6ef5, #3b5bdb);
+  border-radius: 3px;
+  background: var(--ink);
   transition: width 0.25s ease;
 }
 
 .progress-fill.green {
-  background: linear-gradient(90deg, #22c55e, #16a34a);
+  background: var(--green);
 }
 
-/* 键盘按键标签 */
+/* 键帽 */
 kbd {
   display: inline-flex;
   align-items: center;
@@ -286,10 +306,10 @@ kbd {
   font-family: inherit;
   font-size: 11px;
   font-weight: 600;
-  opacity: 0.78;
+  opacity: 0.55;
 }
 
-/* 美化细滚动条 */
+/* 细滚动条 */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -300,10 +320,31 @@ kbd {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: var(--border-strong);
   border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: var(--muted);
+}
+
+/* 荧光笔：仅用于单词在例句中的高亮位置 */
+.hl {
+  background: linear-gradient(transparent 0 28%, var(--marker) 28% 88%, transparent 88%);
+  padding: 0 0.12em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  color: inherit;
+}
+
+/* 数字字体（对齐等宽） */
+.num {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
 }

@@ -4,7 +4,10 @@ import { readOverview } from '../src/api.js'
 import {
   cleanDisplayText,
   clockText,
+  formatChineseDate,
   formatDuration,
+  formatMinutesLabel,
+  greetingPeriod,
   reviewTargetToday,
   splitClozePieces,
   splitEvidenceParagraph,
@@ -64,4 +67,15 @@ test('时间格式化、目标词高亮与今日复习上限计算', () => {
   assert.deepEqual(splitHighlight('We should implement this.', 'implement'), ['We should ', 'implement', ' this.'])
   assert.equal(reviewTargetToday({ reviews_today: 10, due: 80 }, { review_limit: 60 }), 60)
   assert.equal(reviewTargetToday({ reviews_today: 10, due: 5 }, { review_limit: 60 }), 15)
+})
+
+test('日期、问候时段与分钟汇总格式化', () => {
+  assert.equal(formatChineseDate('2026-12-23'), '12 月 23 日 · 星期三')
+  assert.equal(greetingPeriod(8), '早上')
+  assert.equal(greetingPeriod(12), '中午')
+  assert.equal(greetingPeriod(15), '下午')
+  assert.equal(greetingPeriod(21), '晚上')
+  assert.equal(formatMinutesLabel(0), '0 分钟')
+  assert.equal(formatMinutesLabel(45), '45 分钟')
+  assert.equal(formatMinutesLabel(192), '3 小时 12 分钟')
 })

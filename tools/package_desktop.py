@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-NAME = "CET6Coach-portable"
+NAME = "CET6Folio-portable"
 
 
 def main():
@@ -17,7 +17,7 @@ def main():
     target.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=build) as work:
         subprocess.run([sys.executable, "-m", "PyInstaller", "--workpath", work + "/work",
-                        "--distpath", work + "/out", "CET6Coach_portable.spec"], cwd=ROOT, check=True)
+                        "--distpath", work + "/out", "CET6Folio_portable.spec"], cwd=ROOT, check=True)
         package = Path(work) / "out" / NAME
         for item in ["README.md", "LICENSE", "THIRD_PARTY.md", "CHANGELOG.md"]:
             shutil.copyfile(ROOT / item, package / item)
@@ -25,7 +25,7 @@ def main():
         if any(p.name in ("data", "progress.json") or p.suffix == ".log" for p in package.rglob("*")):
             raise RuntimeError("构建目录中发现非发布文件，已停止。")
         archive = shutil.make_archive(str(Path(work) / NAME), "zip", package.parent, NAME)
-        output = target / "CET6Coach-v3.1.0-windows-x64.zip"
+        output = target / "CET6Folio-v3.1.0-windows-x64.zip"
         Path(archive).replace(output)
         print(output)
 

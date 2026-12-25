@@ -1,7 +1,7 @@
 """学习记录的持久化层。
 
 设计要点（对应重构设计方案 §10）：
-- 保持用户数据目录 %APPDATA%\\CET6Coach 不变；
+- 数据目录位于 %APPDATA%\\CET6Folio（首次启动时若存在旧目录 %APPDATA%\\CET6Coach\\v3\\progress.json，自动无损复制继承）；
 - 新增 schema 版本，升级前自动备份旧文件；
 - 先继续使用 JSON（原子写入），需要时再迁移 SQLite。
 
@@ -23,7 +23,8 @@ from datetime import date, datetime, timedelta
 from functools import wraps
 from pathlib import Path
 
-APP_NAME = "CET6Coach"
+APP_NAME = "CET6Folio"
+LEGACY_APP_NAME = "CET6Coach"
 SCHEMA = 5
 LEGACY_KEYS = {
     "word_status": "words", "starred_words": "starred", "reading_error_tags": "error_tags",
@@ -54,7 +55,7 @@ def _candidates() -> list[Path]:
         roots.append(Path(appdata) / APP_NAME)
     base = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent
     roots.append(base / "data")
-    roots.append(Path.home() / "CET6Coach")
+    roots.append(Path.home() / APP_NAME)
     return roots
 
 
@@ -71,6 +72,23 @@ def dir_writable(path: Path) -> bool:
         return False
 
 
+def _migrate_legacy_v3_if_needed(target: Path) -> None:
+    """品牌由 CET6Coach 更名为 CET6Folio 后，首次启动无损继承旧版 v3 存档（保留旧文件不动）。"""
+    new_v3 = target / "v3" / "progress.json"
+    if new_v3.is_file() or (target / "progress.json").is_file():
+        return
+    if target.name != APP_NAME:
+        return
+    old_v3 = target.with_name(LEGACY_APP_NAME) / "v3" / "progress.json"
+    if not old_v3.is_file():
+        return
+    try:
+        new_v3.parent.mkdir(parents=True, exist_ok=True)
+        _write_atomic(new_v3, old_v3.read_bytes())
+    except OSError:
+        pass
+
+
 def user_data_dir() -> Path:
     global _DATA_DIR
     if _DATA_DIR is not None:
@@ -83,6 +101,7 @@ def user_data_dir() -> Path:
         return portable
     for candidate in _candidates():
         if dir_writable(candidate):
+            _migrate_legacy_v3_if_needed(candidate)
             _DATA_DIR = candidate
             return candidate
     _DATA_DIR = _candidates()[0]
@@ -231,9 +250,11 @@ class ProgressStore:
         # 目标目录可能是“退而求其次”的可写目录；旧记录仍读 %APPDATA% 里的那份
         appdata = os.environ.get("APPDATA")
         if path is None and appdata:
-            legacy = Path(appdata) / APP_NAME / "progress.json"
-            if legacy != self.path and legacy.exists() and not self.path.exists():
-                self.read_path = legacy
+            for app_dir in (APP_NAME, LEGACY_APP_NAME):
+                legacy = Path(appdata) / app_dir / "progress.json"
+                if legacy != self.path and legacy.exists() and not self.path.exists():
+                    self.read_path = legacy
+                    break
         self.data = self._load()
 
     # ---------------- 载入 / 保存 ----------------
@@ -304,7 +325,7 @@ class ProgressStore:
     def _load_from_payload(self, saved: dict) -> dict:
         """启动、导入共用迁移规则。新字段即使为空也以新字段为准。"""
         if not isinstance(saved, dict) or not ("words" in saved or "word_status" in saved):
-            raise ValueError("这不是 CET6Coach 的学习记录备份文件。")
+            raise ValueError("这不是 CET-6 Folio 的学习记录备份文件。")
         version = saved.get("schema", saved.get("version", 1))
         if not str(version).isdigit() or not 1 <= int(version) <= SCHEMA:
             raise UnsupportedSchema(f"不支持存档版本 v{version}，请检查软件版本。")

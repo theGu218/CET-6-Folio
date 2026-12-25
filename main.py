@@ -57,6 +57,10 @@ def open_window(url):
         raise RuntimeError("无法打开浏览器，请检查系统默认浏览器设置。")
 
 
+def _env(name: str, default: str = "") -> str:
+    return os.getenv(f"CET6FOLIO_{name}") or os.getenv(f"CET6COACH_{name}") or default
+
+
 def main():
     if not resource_path("frontend/dist/index.html").is_file():
         raise RuntimeError("未找到前端资源。请完整解压便携包，开发时请先构建前端。")
@@ -80,9 +84,9 @@ def main():
         return StreamingResponse(events(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-store"})
 
-    port = int(os.getenv("CET6COACH_PORT", "0"))
-    auto = float(os.getenv("CET6COACH_AUTOCLOSE", "0"))
-    launch = os.getenv("CET6COACH_NO_BROWSER") != "1"
+    port = int(_env("PORT", "0"))
+    auto = float(_env("AUTOCLOSE", "0"))
+    launch = _env("NO_BROWSER") != "1"
     config = uvicorn.Config(app, log_config=None, access_log=False, loop="asyncio",
                             http="h11", ws="none", proxy_headers=False, timeout_graceful_shutdown=5)
     server = uvicorn.Server(config)
@@ -116,7 +120,7 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as exc:
-        if sys.platform == "win32" and os.getenv("CET6COACH_NO_BROWSER") != "1":
+        if sys.platform == "win32" and _env("NO_BROWSER") != "1":
             import ctypes
-            ctypes.windll.user32.MessageBoxW(None, str(exc), "CET-6 Coach 启动失败", 16)
+            ctypes.windll.user32.MessageBoxW(None, str(exc), "CET-6 Folio 启动失败", 16)
         raise

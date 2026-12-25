@@ -1,7 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 52 44">
-  <defs><linearGradient id="ink" x2=".6" y2="1">
-    <stop stop-color="#7e95ff"/><stop offset="1" stop-color="#3048ce"/>
-  </linearGradient></defs>
-  <path d="M2 6Q17 6 25 15V42Q16 33 2 33ZM50 6Q35 6 27 15V42Q36 33 50 33Z" fill="#203cba"/>
-  <path d="M5 3Q17 3 25 12V40Q17 30 5 30ZM47 3Q35 3 27 12V40Q35 30 47 30Z" fill="url(#ink)"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="14" fill="#1D1C1A"/>
+  <text x="31" y="46" text-anchor="middle" font-family="Georgia, Cambria, serif" font-style="italic" font-weight="700" font-size="40" fill="#FFFEFB">6</text>
+  <rect x="19" y="51" width="26" height="4" rx="2" fill="#F7DA7A"/>
 </svg>

@@ -1,5 +1,5 @@
 /**
- * CET-6 Coach 3.0 规范 REST API 客户端
+ * CET-6 Folio 规范 REST API 客户端
  */
 
 async function requestJson(path, options = {}, customFetch = fetch) {

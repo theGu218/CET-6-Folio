@@ -382,5 +382,37 @@ print(int(store.save_failed))
         self.assertEqual(again.data, store.data)
 
 
+    def test_legacy_cet6coach_v3_migrates_into_cet6folio_without_removing_old(self):
+        from repositories import store
+        old_v3 = self.path.parent / store.LEGACY_APP_NAME / "v3" / "progress.json"
+        old_v3.parent.mkdir(parents=True)
+        payload = b'{"schema":5,"words":{"abandon":{"seen":2}},"starred":["abandon"]}'
+        old_v3.write_bytes(payload)
+        new_dir = self.path.parent / store.APP_NAME
+        portable = self.path.parent / "data"
+        with patch.object(store, "_candidates", return_value=[new_dir, portable, self.path.parent]), \
+                patch.object(store, "_DATA_DIR", None):
+            chosen = store.user_data_dir()
+        self.assertEqual(chosen, new_dir)
+        self.assertEqual((new_dir / "v3" / "progress.json").read_bytes(), payload)
+        self.assertTrue(old_v3.is_file())
+
+    def test_existing_cet6folio_progress_is_not_overwritten_by_legacy_dir(self):
+        from repositories import store
+        old_v3 = self.path.parent / store.LEGACY_APP_NAME / "v3" / "progress.json"
+        old_v3.parent.mkdir(parents=True)
+        old_v3.write_bytes(b'{"schema":5,"words":{"old":{"seen":1}}}')
+        new_dir = self.path.parent / store.APP_NAME
+        new_v3 = new_dir / "v3" / "progress.json"
+        new_v3.parent.mkdir(parents=True)
+        new_payload = b'{"schema":5,"words":{"new":{"seen":4}}}'
+        new_v3.write_bytes(new_payload)
+        portable = self.path.parent / "data"
+        with patch.object(store, "_candidates", return_value=[new_dir, portable, self.path.parent]), \
+                patch.object(store, "_DATA_DIR", None):
+            store.user_data_dir()
+        self.assertEqual(new_v3.read_bytes(), new_payload)
+
+
 if __name__ == "__main__":
     unittest.main()

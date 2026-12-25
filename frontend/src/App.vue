@@ -50,7 +50,7 @@ function applyPage(nextKey) {
     sidebarCollapsed.value = false
   }
   const item = navItems.find((n) => n.key === resolved)
-  document.title = `CET-6 Coach · ${item?.label || '六级冲刺'}`
+  document.title = `CET-6 Folio · ${item?.label || '六级精读'}`
 }
 
 function syncHash() {
@@ -172,7 +172,7 @@ onUnmounted(() => {
         <a class="brand" href="#/home" @click.prevent="navigate('home')">
           <div class="brand-logo" aria-hidden="true">6</div>
           <div v-if="!sidebarCollapsed" class="brand-text">
-            <strong>CET-6 Coach</strong>
+            <strong>CET-6 Folio</strong>
             <small>六级词汇·真题精读</small>
           </div>
         </a>

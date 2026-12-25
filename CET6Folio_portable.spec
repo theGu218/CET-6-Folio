@@ -5,7 +5,7 @@ a = Analysis(
     pathex=[],
     binaries=[],
     datas=[
-        ('CET6Coach.ico', '.'),
+        ('CET6Folio.ico', '.'),
         ('content/vocabulary.json', 'content'),
         ('content/reading.json', 'content'),
         ('content/exams_scraped.json', 'content'),
@@ -28,7 +28,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name='CET6Coach',
+    name='CET6Folio',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -39,7 +39,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=['CET6Coach.ico'],
+    icon=['CET6Folio.ico'],
     version='version_info.txt',
 )
 coll = COLLECT(
@@ -48,5 +48,5 @@ coll = COLLECT(
     a.datas,
     strip=False,
     upx=False,
-    name='CET6Coach-portable',
+    name='CET6Folio-portable',
 )

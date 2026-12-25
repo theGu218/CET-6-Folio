@@ -17,7 +17,7 @@ from repositories.store import ProgressStore, resource_path
 
 
 def create_app(store: ProgressStore, *, frontend_dir: Path | None = None) -> FastAPI:
-    app = FastAPI(title="CET-6 Coach", openapi_url=None, docs_url=None, redoc_url=None)
+    app = FastAPI(title="CET-6 Folio", openapi_url=None, docs_url=None, redoc_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 
     dist = frontend_dir if frontend_dir is not None else resource_path("frontend/dist")

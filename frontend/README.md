@@ -1,4 +1,4 @@
-# CET-6 Coach 前端（Vue 3 + Vite）
+# CET-6 Folio 前端（Vue 3 + Vite）
 
 纯本地单机前端，与本机 FastAPI 后端通过标准 REST API 通信。
 

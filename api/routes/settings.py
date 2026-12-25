@@ -171,7 +171,7 @@ def build_settings_router(state: AppState) -> APIRouter:
                 media_type="application/json",
                 headers={
                     "Cache-Control": "no-store",
-                    "Content-Disposition": f'attachment; filename="CET6Coach-{date.today().isoformat()}.json"',
+                    "Content-Disposition": f'attachment; filename="CET6Folio-{date.today().isoformat()}.json"',
                 },
             )
 

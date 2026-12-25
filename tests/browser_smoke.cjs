@@ -88,9 +88,9 @@ async function main() {
     env: {
       ...process.env,
       APPDATA: folder,
-      CET6COACH_NO_BROWSER: '1',
-      CET6COACH_PORT: process.env.CET6_TEST_PORT,
-      CET6COACH_AUTOCLOSE: '60',
+      CET6FOLIO_NO_BROWSER: '1',
+      CET6FOLIO_PORT: process.env.CET6_TEST_PORT,
+      CET6FOLIO_AUTOCLOSE: '60',
     },
   }) : spawn('python', ['-B', '-c', launcher, folder], {
     stdio: ['ignore', 'pipe', 'inherit'],

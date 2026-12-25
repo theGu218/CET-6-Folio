@@ -10,15 +10,15 @@ from pathlib import Path
 from urllib.request import ProxyHandler, Request, build_opener
 
 ROOT = Path(__file__).resolve().parents[1]
-ARCHIVE = ROOT / "dist/v3/CET6Coach-v3.1.0-windows-x64.zip"
+ARCHIVE = ROOT / "dist/v3/CET6Folio-v3.1.0-windows-x64.zip"
 
 
 def check(root: Path):
     with zipfile.ZipFile(ARCHIVE) as archive:
         assert not any("progress" in name or name.endswith(".log") for name in archive.namelist())
         archive.extractall(root)
-    folder = root / "CET6Coach-portable"
-    exe = folder / "CET6Coach.exe"
+    folder = root / "CET6Folio-portable"
+    exe = folder / "CET6Folio.exe"
     assert len(list((folder / "_internal/content/analyses").glob("*.json"))) == 18
 
     with socket.socket() as sock:
@@ -28,9 +28,9 @@ def check(root: Path):
     env = dict(
         os.environ,
         APPDATA=str(root),
-        CET6COACH_NO_BROWSER="1",
-        CET6COACH_AUTOCLOSE="4",
-        CET6COACH_PORT=str(port),
+        CET6FOLIO_NO_BROWSER="1",
+        CET6FOLIO_AUTOCLOSE="4",
+        CET6FOLIO_PORT=str(port),
     )
     url = f"http://127.0.0.1:{port}/"
     opener = build_opener(ProxyHandler({}))
@@ -82,7 +82,7 @@ def check(root: Path):
                 if proc.poll() is None:
                     proc.terminate()
 
-    assert (root / "CET6Coach/v3/progress.json").exists()
+    assert (root / "CET6Folio/v3/progress.json").exists()
     print("便携包两次自检退出码为 0，资源、REST API 和重启后的收藏持久化全部通过。")
 
 

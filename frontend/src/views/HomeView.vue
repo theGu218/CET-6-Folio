@@ -140,7 +140,7 @@ async function importLegacyNow() {
     <!-- 旧版存档迁入横幅 -->
     <div v-if="dashboard.legacy_available" class="legacy-banner">
       <div class="legacy-text">
-        <span>检测到本机存在旧版 CET-6 Coach 学习记录，可一键迁入当前 3.0 存档（原旧版文件不受影响）。</span>
+        <span>检测到本机存在旧版学习记录，可一键迁入当前存档（原旧版文件不受影响）。</span>
       </div>
       <button class="btn btn-primary btn-sm" :disabled="importingLegacy" @click="importLegacyNow">
         {{ importingLegacy ? '迁入中…' : '一键迁入旧记录' }}

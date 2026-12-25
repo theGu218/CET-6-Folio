@@ -10,7 +10,7 @@ from fastapi import HTTPException
 
 import content
 from content.word_forms import EXCLUDE, form_index, passages as extract_passages
-from repositories.store import ProgressStore, today_str
+from repositories.store import APP_NAME, LEGACY_APP_NAME, ProgressStore, today_str
 from services.reading_service import ERROR_REASONS, KIND_NAMES, ReadingService
 from services.vocabulary_service import ReviewSession, VocabularyService
 
@@ -427,10 +427,14 @@ class AppState:
         return (target - date.today()).days
 
     def legacy_progress_path(self) -> Path | None:
-        """若当前使用 v3 独立存档且几乎为空，检查同父目录下是否有旧版 progress.json 可一键迁入。"""
+        """若当前使用 v3 独立存档且几乎为空，检查同父目录或旧品牌目录下是否有 2.x 旧版 progress.json 可一键迁入。"""
         if self.store.path.parent.name != "v3":
             return None
-        legacy = self.store.path.parent.parent / "progress.json"
-        if legacy.is_file() and legacy.resolve() != self.store.path.resolve():
-            return legacy
+        base_dir = self.store.path.parent.parent
+        candidates = [base_dir / "progress.json"]
+        if base_dir.name == APP_NAME:
+            candidates.append(base_dir.with_name(LEGACY_APP_NAME) / "progress.json")
+        for legacy in candidates:
+            if legacy.is_file() and legacy.resolve() != self.store.path.resolve():
+                return legacy
         return None

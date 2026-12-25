@@ -18,4 +18,4 @@
 - 3.0 使用独立存档。旧版用户可从「统计与设置」手动选择原 progress.json；导入会替换当前进度并自动保留操作前的备份。
 - 不再提供作文、翻译和独立积累本界面。旧记录中的草稿和笔记仍随存档保留，查阅请使用旧版。
 
-旧版本详见 [GitHub 发布记录](https://github.com/theGu218/cet6-coach/releases)。
+旧版本详见 [GitHub 发布记录](https://github.com/theGu218/CET-6-Folio/releases)。

@@ -14,12 +14,10 @@ const props = defineProps({
 
 const emit = defineEmits(['toggle-sidebar', 'toast', 'exam-status'])
 
-// 子视图：practice | papers | mistakes | retry
 const view = ref('practice')
 const loading = ref(false)
 const busy = ref(false)
 
-// 套卷列表 & 错题列表
 const papers = ref([])
 const mistakes = ref([])
 const reasons = ref([])
@@ -27,28 +25,24 @@ const yearFilter = ref('')
 const progressFilter = ref('')
 const mistakeKindFilter = ref('')
 
-// 当前阅读篇目状态
 const passage = ref(null)
 const currentQIndex = ref(0)
-const draftPick = ref({}) // 学习模式下待确认的本地选择（防手滑直接交卷！）
+const draftPick = ref({})
 const fontSize = ref('md')
 const highlightCore = ref(false)
 const coreForms = ref(new Set())
 const articleRef = ref(null)
 const quizScrollRef = ref(null)
 
-// 确认条状态（不用丑陋的 window.confirm）
-const confirmBar = ref('') // '' | 'exam' | 'submit' | 'reset' | 'cancel_exam'
+const confirmBar = ref('')
 const examMinutes = ref(15)
 const nowTs = ref(Date.now())
 let tickTimer = null
 
-// 错题重练上下文
 const retryCtx = ref(null)
 const retryChoice = ref('')
 const retryResult = ref(null)
 
-// 跳入高亮句（来自背词页“去真题精读”）
 const jumpEvidence = ref('')
 
 const years = computed(() => [...new Set(papers.value.map((p) => p.year))].sort((a, b) => b - a))
@@ -128,7 +122,6 @@ async function openPassage(passageId, { viewMode = 'learn', sentence = '' } = {}
     const data = await api.getPassage(passageId, viewMode)
     passage.value = data
     view.value = 'practice'
-    // 选词默认 10 分钟、匹配 12 分钟、仔细阅读 15 分钟
     examMinutes.value = data.kind === 'cloze' ? 10 : data.kind === 'matching' ? 12 : 15
     const firstUnanswered = data.questions.findIndex((q) => !data.answers?.[q.qid] && !data.exam_draft?.picks?.[q.qid])
     currentQIndex.value = firstUnanswered >= 0 ? firstUnanswered : 0
@@ -173,7 +166,6 @@ function isClozeLetterUsed(letter) {
   const curQid = currentQuestion.value?.qid
   return Object.entries(mergedChoices.value).some(([qid, chosen]) => {
     if (qid === curQid || chosen !== letter) return false
-    // 学习模式下答错的词不锁死，避免耽误后面正确空位
     return passage.value.answers?.[qid]?.correct !== false
   })
 }
@@ -196,7 +188,6 @@ async function pickOption(letter) {
     return
   }
 
-  // 学习模式：先选定高亮，再点「提交本题」防手滑
   if (!nextVal) {
     delete draftPick.value[qid]
   } else {
@@ -308,7 +299,6 @@ async function tagErrorReason(questionKey, reason) {
   }
 }
 
-// 错题重练（带原文）
 async function openRetry(questionKey) {
   loading.value = true
   retryChoice.value = ''
@@ -333,7 +323,7 @@ async function submitRetry() {
     const res = await api.retryMistake(retryCtx.value.key, retryChoice.value)
     retryResult.value = res.result
     loadMistakes().catch(() => {})
-    emit('toast', res.result.correct ? '重练答对！已移出错题本' : '仍未答对，结合原文解析再看看')
+    emit('toast', res.result.correct ? '重练答对，已移出错题本' : '仍未答对，结合原文解析再看看')
   } catch (err) {
     emit('toast', err.message, 'error')
   } finally {
@@ -394,7 +384,7 @@ onUnmounted(() => {
             <Icon name="arrowLeft" :size="15" /> 返回当前精读
           </button>
           <h1>真题套卷总览</h1>
-          <span class="badge">{{ filteredPapers.length }} 套真题</span>
+          <span class="badge">{{ filteredPapers.length }} 套</span>
         </div>
         <div class="head-filters">
           <select v-model="yearFilter" class="select select-sm" aria-label="年份筛选">
@@ -415,8 +405,8 @@ onUnmounted(() => {
       <div v-for="y in years" :key="y" class="year-group">
         <template v-if="filteredPapers.some((p) => p.year === y)">
           <h2 class="year-title">{{ y }} 年六级真题</h2>
-          <div class="papers-list">
-            <section v-for="p in filteredPapers.filter((x) => x.year === y)" :key="p.id" class="card paper-row">
+          <div class="card papers-table">
+            <section v-for="p in filteredPapers.filter((x) => x.year === y)" :key="p.id" class="paper-row">
               <div class="paper-info">
                 <div class="paper-name">
                   <strong>{{ p.label }}</strong>
@@ -438,10 +428,18 @@ onUnmounted(() => {
                   :class="{ done: s.done === s.total && s.total > 0, active: s.active_exam }"
                   @click="openPassage(s.id, { viewMode: s.tested ? 'exam' : 'learn' })"
                 >
-                  <span>{{ s.title }}</span>
-                  <small>
-                    {{ s.active_exam ? '考试中' : s.tested ? `考试 ${s.correct}/${s.total}` : `${s.done}/${s.total}` }}
-                  </small>
+                  <div class="sec-top">
+                    <span>{{ s.title }}</span>
+                    <small class="num">
+                      {{ s.active_exam ? '考试中' : s.tested ? `${s.correct}/${s.total}` : `${s.done}/${s.total}` }}
+                    </small>
+                  </div>
+                  <div class="mini-track">
+                    <div
+                      class="mini-fill"
+                      :style="{ width: s.total ? Math.round((s.done / s.total) * 100) + '%' : '0%' }"
+                    ></div>
+                  </div>
                 </button>
               </div>
             </section>
@@ -455,7 +453,7 @@ onUnmounted(() => {
       <header class="subpage-head">
         <div class="head-left">
           <button v-if="passage" class="btn btn-sm" @click="view = 'practice'">
-            <Icon name="arrowLeft" :size="15" /> 返回练习
+            <Icon name="arrowLeft" :size="15" /> 返回当前精读
           </button>
           <h1>阅读错题本</h1>
           <span class="badge badge-amber">待重练 {{ filteredMistakes.length }} 题</span>
@@ -476,10 +474,11 @@ onUnmounted(() => {
           <div class="mistake-main">
             <div class="mistake-meta">
               <span class="badge">{{ m.kind_name }}</span>
+              <span v-if="m.reason" class="badge badge-red">{{ m.reason }}</span>
               <span>{{ m.exam_label }} · {{ m.section_title }} · 第 {{ m.qid }} 题</span>
               <span class="wrong-times">错 {{ m.wrong_count }} 次</span>
             </div>
-            <p class="mistake-prompt">{{ m.prompt }}</p>
+            <p class="mistake-prompt" :lang="m.kind === 'cloze' ? 'zh-CN' : 'en'">{{ m.prompt }}</p>
           </div>
           <div class="mistake-ops">
             <select
@@ -499,7 +498,9 @@ onUnmounted(() => {
         </div>
       </section>
       <div v-else class="card empty-panel">
-        <p>目前没有待重练的阅读错题！</p>
+        <Icon name="check" :size="40" class="empty-icon" />
+        <h3>目前没有待重练的阅读错题</h3>
+        <p>做完真题后答错的题目会自动收录到这里，支持带原文重练与错因复盘。</p>
         <button class="btn btn-primary btn-sm" @click="view = 'papers'">去选一套真题练习</button>
       </div>
     </template>
@@ -509,8 +510,8 @@ onUnmounted(() => {
       <div class="workspace-shell">
         <header class="ws-topbar">
           <div class="ws-left">
-            <button class="btn btn-sm" @click="view = 'mistakes'">
-              <Icon name="arrowLeft" :size="14" /> 返回错题本
+            <button class="btn btn-ghost btn-sm" @click="view = 'mistakes'">
+              <Icon name="arrowLeft" :size="15" /> 返回错题本
             </button>
             <strong class="ws-title">错题重练 · {{ retryCtx.exam_label }} · {{ retryCtx.title }}</strong>
           </div>
@@ -523,7 +524,7 @@ onUnmounted(() => {
           </div>
         </header>
 
-        <div class="card dual-pane">
+        <div class="dual-pane">
           <ArticleViewer
             ref="articleRef"
             :passage="retryCtx"
@@ -538,12 +539,11 @@ onUnmounted(() => {
           />
           <section class="quiz-pane">
             <div class="quiz-scroll">
-              <span class="badge badge-amber">第 {{ retryCtx.question.qid }} 题 · 重练</span>
+              <span class="q-kicker">第 {{ retryCtx.question.qid }} 题 · 错题重练</span>
               <h2 class="q-stem" :lang="retryCtx.kind === 'cloze' ? 'zh-CN' : 'en'">
                 {{ retryCtx.question.stem }}
               </h2>
 
-              <!-- 仔细阅读 -->
               <div v-if="retryCtx.kind === 'careful'" class="opts-list">
                 <button
                   v-for="(opt, idx) in retryCtx.question.options"
@@ -558,7 +558,6 @@ onUnmounted(() => {
                 </button>
               </div>
 
-              <!-- 选词填空 -->
               <div v-else-if="retryCtx.kind === 'cloze'" class="wordbank-grid">
                 <button
                   v-for="w in retryCtx.wordbank"
@@ -573,7 +572,6 @@ onUnmounted(() => {
                 </button>
               </div>
 
-              <!-- 段落匹配 -->
               <div v-else class="match-grid">
                 <button
                   v-for="lbl in retryCtx.labels"
@@ -589,30 +587,25 @@ onUnmounted(() => {
 
               <div v-if="retryResult" class="analysis-box">
                 <div class="analysis-head">
-                  <span class="badge" :class="retryResult.correct ? 'badge-green' : 'badge-red'">
-                    {{ retryResult.correct ? '重练正确 · 已移出错题本' : `重练未对 · 正确答案 ${retryResult.answer}` }}
+                  <span class="ans-status">
+                    <i class="sem-dot" :class="retryResult.correct ? 'ok' : 'bad'"></i>
+                    <strong>{{ retryResult.correct ? '重练正确 · 已移出错题本' : `重练未对 · 正确答案 ${retryResult.answer}` }}</strong>
                   </span>
-                  <button class="locate-btn" @click="articleRef?.locate()">
-                    <Icon name="target" :size="14" /> 定位原文
-                  </button>
+                  <button class="locate-btn" @click="articleRef?.locate()">定位原文</button>
                 </div>
                 <p class="analysis-text">{{ retryResult.explanation }}</p>
                 <div v-if="retryResult.distractors && Object.keys(retryResult.distractors).length" class="distractor-list">
-                  <div class="dist-title">干扰项逐项分析</div>
+                  <div class="dist-title">干扰项逐项拆解</div>
                   <div v-for="(desc, letter) in retryResult.distractors" :key="letter" class="dist-row">
-                    <strong>{{ letter }}.</strong> {{ desc }}
+                    <strong class="dist-letter" lang="en">{{ letter }}</strong>
+                    <span>{{ desc }}</span>
                   </div>
                 </div>
               </div>
             </div>
 
             <footer class="quiz-foot">
-              <button
-                v-if="!retryResult"
-                class="btn btn-primary"
-                :disabled="busy || !retryChoice"
-                @click="submitRetry"
-              >
+              <button v-if="!retryResult" class="btn btn-primary" :disabled="busy || !retryChoice" @click="submitRetry">
                 提交重练答案
               </button>
               <button v-else class="btn btn-primary" @click="view = 'mistakes'">
@@ -627,11 +620,10 @@ onUnmounted(() => {
     <!-- ========== 视图 4：真题双栏精读 / 考试工作区 ========== -->
     <template v-else-if="passage">
       <div class="workspace-shell">
-        <!-- 顶部控制条 -->
         <header class="ws-topbar">
           <div class="ws-left">
-            <button v-if="!passage.exam_mode" class="btn btn-sm" @click="view = 'papers'">
-              <Icon name="arrowLeft" :size="14" /> 套卷总览
+            <button v-if="!passage.exam_mode" class="btn btn-ghost btn-sm" @click="view = 'papers'">
+              <Icon name="arrowLeft" :size="15" /> 套卷总览
             </button>
             <strong class="ws-title">{{ passage.exam_label }}</strong>
             <div v-if="!passage.exam_mode" class="sec-switcher">
@@ -650,7 +642,7 @@ onUnmounted(() => {
 
           <div class="ws-right">
             <template v-if="passage.exam_mode">
-              <span class="exam-clock" :class="{ urgent: examRemaining <= 180 }">
+              <span class="exam-clock num" :class="{ urgent: examRemaining <= 180 }">
                 <Icon name="clock" :size="15" /> {{ clockText(examRemaining) }}
               </span>
               <button class="btn btn-primary btn-sm" :disabled="busy" @click="confirmBar = 'submit'">
@@ -662,8 +654,9 @@ onUnmounted(() => {
             </template>
 
             <template v-else-if="passage.view_mode === 'exam_report' && passage.exam_report">
-              <span class="badge badge-primary">
-                考试成绩 {{ passage.exam_report.correct }}/{{ passage.exam_report.total }} · {{ formatDuration(passage.exam_report.seconds) }}
+              <span class="exam-score-pill">
+                考试成绩 <strong class="num">{{ passage.exam_report.correct }} / {{ passage.exam_report.total }}</strong>
+                · {{ formatDuration(passage.exam_report.seconds) }}
               </span>
               <button class="btn btn-sm" @click="openPassage(passage.passage_id, { viewMode: 'learn' })">
                 切回学习模式
@@ -685,7 +678,7 @@ onUnmounted(() => {
               >
                 <Icon name="rotate" :size="14" /> 重做本篇
               </button>
-              <button class="btn btn-soft btn-sm" @click="confirmBar = 'exam'">
+              <button class="btn btn-sm" @click="confirmBar = 'exam'">
                 <Icon name="clock" :size="14" /> 考试模式
               </button>
               <button class="btn btn-ghost btn-sm" @click="view = 'mistakes'">
@@ -699,9 +692,9 @@ onUnmounted(() => {
             </label>
 
             <select v-model="fontSize" class="select select-sm" aria-label="正文字号">
-              <option value="sm">小</option>
-              <option value="md">中</option>
-              <option value="lg">大</option>
+              <option value="sm">Aa 小</option>
+              <option value="md">Aa 中</option>
+              <option value="lg">Aa 大</option>
             </select>
 
             <button
@@ -714,8 +707,8 @@ onUnmounted(() => {
           </div>
         </header>
 
-        <!-- 内联确认条（彻底替代丑陋的原生弹窗） -->
-        <div v-if="confirmBar" class="confirm-strip">
+        <!-- 内联确认条 -->
+        <div v-if="confirmBar" class="confirm-strip" :class="{ danger: confirmBar === 'reset' || confirmBar === 'cancel_exam' }">
           <template v-if="confirmBar === 'exam'">
             <span>开启本篇限时考试（交卷前隐藏解析，离开页面仍继续计时）：</span>
             <select v-model.number="examMinutes" class="select select-sm">
@@ -744,8 +737,8 @@ onUnmounted(() => {
           <button class="btn btn-ghost btn-sm" @click="confirmBar = ''">取消</button>
         </div>
 
-        <!-- 左文右题独立滚动双栏 -->
-        <div class="card dual-pane">
+        <!-- 无框双栏暖纸阅读工作台 -->
+        <div class="dual-pane">
           <ArticleViewer
             ref="articleRef"
             :passage="passage"
@@ -762,12 +755,12 @@ onUnmounted(() => {
           />
 
           <section class="quiz-pane">
-            <!-- 题号导航条 -->
+            <!-- 题号导航 -->
             <div class="q-nav">
               <button
                 v-for="(q, idx) in passage.questions"
                 :key="q.qid"
-                class="q-num"
+                class="q-num num"
                 :class="{
                   active: idx === currentQIndex,
                   correct: passage.answers?.[q.qid]?.correct === true,
@@ -777,16 +770,22 @@ onUnmounted(() => {
                 @click="selectQuestion(idx)"
               >
                 {{ q.num }}
+                <i
+                  v-if="passage.answers?.[q.qid]"
+                  class="q-dot"
+                  :class="passage.answers[q.qid].correct ? 'ok' : 'bad'"
+                ></i>
               </button>
             </div>
 
-            <!-- 右栏题目与完整解析 -->
+            <!-- 题目与解析 -->
             <div v-if="currentQuestion" ref="quizScrollRef" class="quiz-scroll">
+              <span class="q-kicker">第 {{ currentQuestion.num }} 题</span>
               <h2 class="q-stem" :lang="passage.kind === 'cloze' ? 'zh-CN' : 'en'">
-                {{ passage.kind === 'cloze' ? `请选择第 ${currentQuestion.num} 空最合适的单词` : `${currentQuestion.num}. ${currentQuestion.stem}` }}
+                {{ passage.kind === 'cloze' ? `请选择第 ${currentQuestion.num} 空最合适的单词` : currentQuestion.stem }}
               </h2>
 
-              <!-- 仔细阅读 A/B/C/D -->
+              <!-- 仔细阅读 -->
               <div v-if="passage.kind === 'careful'" class="opts-list">
                 <button
                   v-for="(opt, idx) in currentQuestion.options"
@@ -808,7 +807,7 @@ onUnmounted(() => {
                 </button>
               </div>
 
-              <!-- 选词填空词库卡片 -->
+              <!-- 选词填空 -->
               <div v-else-if="passage.kind === 'cloze'" class="wordbank-grid">
                 <button
                   v-for="w in passage.wordbank"
@@ -844,36 +843,38 @@ onUnmounted(() => {
                 <button
                   v-if="currentPicked && passage.labels?.includes(currentPicked)"
                   class="locate-btn"
-                  style="margin-top: 8px"
+                  style="margin-top: 10px"
                   @click="articleRef?.locate(currentPicked)"
                 >
-                  <Icon name="target" :size="14" /> 跳至左栏 {{ currentPicked }} 段核对
+                  跳至左栏 {{ currentPicked }} 段核对
                 </button>
               </div>
 
-              <!-- 完整解析与全部干扰项分析 -->
+              <!-- 解析卡片（完整保留全部干扰项分析） -->
               <div v-if="currentResult" class="analysis-box">
                 <div class="analysis-head">
-                  <span class="badge" :class="currentResult.correct ? 'badge-green' : 'badge-red'">
-                    {{
-                      currentResult.correct
-                        ? `回答正确 · ${currentResult.answer}`
-                        : `回答错误 · 你选 ${currentResult.chosen}，正确答案 ${currentResult.answer}`
-                    }}
+                  <span class="ans-status">
+                    <i class="sem-dot" :class="currentResult.correct ? 'ok' : 'bad'"></i>
+                    <strong>
+                      {{
+                        currentResult.correct
+                          ? `回答正确 · ${currentResult.answer}`
+                          : `回答错误 · 你选 ${currentResult.chosen}，正确答案 ${currentResult.answer}`
+                      }}
+                    </strong>
                   </span>
-                  <button class="locate-btn" @click="articleRef?.locate()">
-                    <Icon name="target" :size="14" /> 定位原文
-                  </button>
+                  <button class="locate-btn" @click="articleRef?.locate()">定位原文</button>
                 </div>
 
                 <div v-if="currentResult.evidence" class="evidence-quote" lang="en">
-                  <strong>原文依据{{ currentResult.evidence_paragraph ? `（第 ${currentResult.evidence_paragraph} 段）` : '' }}：</strong>
-                  {{ currentResult.evidence }}
+                  <span class="ev-label">
+                    原文依据{{ currentResult.evidence_paragraph ? `（第 ${currentResult.evidence_paragraph} 段）` : '' }}
+                  </span>
+                  <p>{{ currentResult.evidence }}</p>
                 </div>
 
                 <p v-if="currentResult.explanation" class="analysis-text">{{ currentResult.explanation }}</p>
 
-                <!-- 完整展示所有干扰项分析（不再只显示答错那一条！） -->
                 <div v-if="allDistractors.length" class="distractor-list">
                   <div class="dist-title">干扰项逐项拆解</div>
                   <div
@@ -882,11 +883,11 @@ onUnmounted(() => {
                     class="dist-row"
                     :class="{ 'my-wrong': !currentResult.correct && currentResult.chosen === letter }"
                   >
-                    <strong>{{ letter }}.</strong> {{ reasonText }}
+                    <strong class="dist-letter" lang="en">{{ letter }}</strong>
+                    <span>{{ reasonText }}</span>
                   </div>
                 </div>
 
-                <!-- 错因标注 -->
                 <div v-if="currentResult.in_mistakes" class="reason-row">
                   <span>标注错因：</span>
                   <button
@@ -906,6 +907,29 @@ onUnmounted(() => {
             <!-- 底部操作栏 -->
             <footer class="quiz-foot">
               <div class="foot-left">
+                <button
+                  v-if="!passage.exam_mode && passage.passage_zh"
+                  class="btn btn-ghost btn-sm"
+                  @click="articleRef?.toggleZh()"
+                >
+                  参考译文
+                </button>
+                <button
+                  v-if="passage.kind === 'cloze'"
+                  class="btn btn-ghost btn-sm"
+                  @click="articleRef?.locate()"
+                >
+                  定位第 {{ currentQuestion?.num }} 空
+                </button>
+                <button
+                  class="btn btn-ghost btn-sm"
+                  :disabled="currentQIndex <= 0"
+                  @click="selectQuestion(currentQIndex - 1)"
+                >
+                  上一题
+                </button>
+              </div>
+              <div class="foot-right">
                 <button
                   v-if="!passage.exam_mode && !currentResult"
                   class="btn btn-primary"
@@ -932,22 +956,6 @@ onUnmounted(() => {
                   返回套卷总览
                 </button>
               </div>
-              <div class="foot-right">
-                <button
-                  v-if="passage.kind === 'cloze'"
-                  class="btn btn-ghost btn-sm"
-                  @click="articleRef?.locate()"
-                >
-                  定位第 {{ currentQuestion?.num }} 空
-                </button>
-                <button
-                  class="btn btn-ghost btn-sm"
-                  :disabled="currentQIndex <= 0"
-                  @click="selectQuestion(currentQIndex - 1)"
-                >
-                  上一题
-                </button>
-              </div>
             </footer>
           </section>
         </div>
@@ -970,7 +978,7 @@ onUnmounted(() => {
 .subpage-head {
   max-width: 1120px;
   width: 100%;
-  margin: 0 auto 18px;
+  margin: 0 auto 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -987,36 +995,41 @@ onUnmounted(() => {
 }
 
 .head-left h1 {
-  font-size: 22px;
+  font-size: 24px;
   font-weight: 700;
+  letter-spacing: -0.02em;
 }
 
 .year-group {
   max-width: 1120px;
   width: 100%;
-  margin: 0 auto 22px;
+  margin: 0 auto 24px;
 }
 
 .year-title {
-  font-size: 15px;
-  font-weight: 700;
-  color: var(--primary);
+  font-family: var(--font-serif);
+  font-size: 20px;
+  font-weight: 400;
+  color: var(--ink);
   margin-bottom: 10px;
 }
 
-.papers-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+.papers-table {
+  overflow: hidden;
 }
 
 .paper-row {
-  padding: 16px 20px;
+  padding: 16px 22px;
+  border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 18px;
   flex-wrap: wrap;
+}
+
+.paper-row:last-child {
+  border-bottom: none;
 }
 
 .paper-info {
@@ -1028,6 +1041,8 @@ onUnmounted(() => {
   align-items: center;
   gap: 8px;
   font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
 }
 
 .paper-stat {
@@ -1039,49 +1054,70 @@ onUnmounted(() => {
 
 .paper-sections {
   display: grid;
-  grid-template-columns: repeat(4, minmax(112px, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(4, minmax(116px, 1fr));
+  gap: 10px;
   flex: 1;
-  max-width: 620px;
+  max-width: 640px;
 }
 
 .sec-chip {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  padding: 8px 10px;
+  gap: 7px;
+  padding: 9px 11px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
-  background: var(--surface-subtle);
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ink-secondary);
+  background: var(--surface);
+  text-align: left;
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
 .sec-chip:hover {
-  border-color: var(--primary);
-  background: var(--primary-soft);
-  color: var(--primary);
+  border-color: var(--ink);
+  background: var(--surface-subtle);
 }
 
 .sec-chip.done {
   background: var(--green-soft);
   border-color: var(--green-border);
-  color: var(--green);
 }
 
 .sec-chip.active {
   background: var(--red-soft);
   border-color: var(--red-border);
-  color: var(--red);
 }
 
-.sec-chip small {
+.sec-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.sec-top small {
   font-size: 11.5px;
   font-weight: 500;
-  opacity: 0.85;
+  color: var(--muted);
+}
+
+.mini-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--surface-subtle);
+  overflow: hidden;
+}
+
+.mini-fill {
+  height: 100%;
+  background: var(--ink);
+  border-radius: 2px;
+}
+
+.sec-chip.done .mini-fill {
+  background: var(--green);
 }
 
 .mistakes-card {
@@ -1092,7 +1128,7 @@ onUnmounted(() => {
 }
 
 .mistake-item {
-  padding: 16px 20px;
+  padding: 16px 22px;
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
@@ -1126,8 +1162,12 @@ onUnmounted(() => {
 
 .mistake-prompt {
   margin-top: 6px;
-  font-size: 14px;
+  font-size: 14.5px;
   color: var(--ink);
+}
+
+.mistake-prompt[lang="en"] {
+  font-family: var(--font-serif);
 }
 
 .mistake-ops {
@@ -1136,16 +1176,20 @@ onUnmounted(() => {
   gap: 8px;
 }
 
-/* 工作区双栏 */
+/* 做题工作台 */
 .workspace-shell {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  height: calc(100vh - 48px);
+  height: calc(100vh - 40px);
   min-height: 520px;
 }
 
 .ws-topbar {
+  min-height: 58px;
+  padding: 8px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1162,30 +1206,36 @@ onUnmounted(() => {
 }
 
 .ws-title {
-  font-size: 15.5px;
-  font-weight: 700;
+  font-size: 15px;
+  font-weight: 600;
   color: var(--ink);
 }
 
 .sec-switcher {
   display: inline-flex;
   padding: 3px;
-  border-radius: 8px;
-  background: #e9eef7;
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
   gap: 2px;
 }
 
 .sec-pill {
-  padding: 4px 10px;
-  border-radius: 6px;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--muted);
+  padding: 5px 11px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.sec-pill:hover {
+  color: var(--ink);
 }
 
 .sec-pill.active {
   background: var(--surface);
-  color: var(--primary);
+  color: var(--ink);
+  font-weight: 600;
   box-shadow: var(--shadow-sm);
 }
 
@@ -1199,19 +1249,19 @@ onUnmounted(() => {
 }
 
 .core-toggle input {
-  accent-color: var(--primary);
+  accent-color: var(--ink);
 }
 
 .exam-clock {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 4px 11px;
-  border-radius: 999px;
-  background: var(--primary-soft);
-  color: var(--primary);
-  font-size: 13.5px;
-  font-weight: 700;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-subtle);
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 600;
 }
 
 .exam-clock.urgent {
@@ -1219,24 +1269,43 @@ onUnmounted(() => {
   color: var(--red);
 }
 
+.exam-score-pill {
+  font-size: 13.5px;
+  color: var(--ink-secondary);
+}
+
+.exam-score-pill strong {
+  font-size: 16px;
+  color: var(--ink);
+}
+
 .confirm-strip {
+  margin-top: 10px;
   display: flex;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
   padding: 10px 16px;
   border-radius: var(--radius-md);
-  background: #fffbeb;
-  border: 1px solid #fde68a;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--amber);
   font-size: 13.5px;
-  color: #78350f;
+  color: var(--ink-secondary);
 }
 
+.confirm-strip.danger {
+  border-left-color: var(--red);
+}
+
+/* 双栏暖纸工作区（无外层白卡） */
 .dual-pane {
   flex: 1;
   min-height: 0;
+  margin-top: 10px;
+  border-top: 1px solid var(--border);
   display: grid;
-  grid-template-columns: 54fr 46fr;
+  grid-template-columns: 1fr 440px;
   overflow: hidden;
 }
 
@@ -1245,68 +1314,85 @@ onUnmounted(() => {
   flex-direction: column;
   min-height: 0;
   min-width: 0;
+  background: var(--bg);
 }
 
 .q-nav {
-  padding: 12px 18px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface-subtle);
+  padding: 16px 26px 12px;
   display: flex;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
 .q-num {
-  min-width: 32px;
-  height: 30px;
+  position: relative;
+  min-width: 38px;
+  height: 32px;
   padding: 0 8px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-strong);
   background: var(--surface);
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 14px;
   color: var(--ink-secondary);
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.q-num:hover {
+  border-color: var(--ink);
+  color: var(--ink);
 }
 
 .q-num.picked {
-  border-color: var(--primary);
-  color: var(--primary);
-  background: var(--primary-soft);
-}
-
-.q-num.correct {
-  border-color: var(--green-border);
-  background: var(--green-soft);
-  color: var(--green);
-}
-
-.q-num.wrong {
-  border-color: var(--red-border);
-  background: var(--red-soft);
-  color: var(--red);
+  border-color: var(--ink);
+  color: var(--ink);
+  font-weight: 600;
 }
 
 .q-num.active {
-  background: var(--primary) !important;
-  border-color: var(--primary) !important;
-  color: #ffffff !important;
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--surface);
 }
+
+.q-dot {
+  position: absolute;
+  left: 50%;
+  bottom: -4px;
+  transform: translateX(-50%);
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+
+.q-dot.ok { background: var(--green); }
+.q-dot.bad { background: var(--red); }
 
 .quiz-scroll {
   flex: 1;
   overflow-y: auto;
-  padding: 18px 22px;
+  padding: 8px 26px 20px;
   display: flex;
   flex-direction: column;
   gap: 14px;
 }
 
+.q-kicker {
+  font-size: 12px;
+  color: var(--muted);
+}
+
 .q-stem {
   font-family: var(--font-serif);
-  font-size: 16.5px;
-  font-weight: 700;
-  line-height: 1.55;
+  font-size: 19px;
+  font-weight: 400;
+  line-height: 1.5;
   color: var(--ink);
+}
+
+.q-stem[lang="zh-CN"] {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  font-weight: 600;
 }
 
 .opts-list {
@@ -1319,31 +1405,31 @@ onUnmounted(() => {
   width: 100%;
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 11px 14px;
-  border-radius: var(--radius-sm);
-  border: 1.5px solid var(--border);
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
   background: var(--surface);
   text-align: left;
-  transition: border-color 0.12s ease, background-color 0.12s ease;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
 .opt-btn:enabled:hover {
-  border-color: #93c5fd;
-  background: #f8faff;
+  border-color: var(--border-strong);
 }
 
 .opt-letter {
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
   border-radius: 50%;
-  background: var(--surface-subtle);
   border: 1px solid var(--border-strong);
+  background: var(--surface);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 12px;
-  font-weight: 700;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
   flex: none;
   margin-top: 1px;
 }
@@ -1351,43 +1437,43 @@ onUnmounted(() => {
 .opt-text {
   flex: 1;
   font-family: var(--font-serif);
-  font-size: 15px;
+  font-size: 15.5px;
   line-height: 1.5;
+  color: var(--ink);
 }
 
 .opt-selected {
-  border-color: var(--primary) !important;
-  background: var(--primary-soft) !important;
+  border-color: var(--ink) !important;
 }
 
 .opt-selected .opt-letter {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: #ffffff;
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--surface);
 }
 
 .opt-correct {
-  border-color: var(--green) !important;
   background: var(--green-soft) !important;
+  border-color: var(--green-border) !important;
   opacity: 1 !important;
 }
 
 .opt-correct .opt-letter {
   background: var(--green);
   border-color: var(--green);
-  color: #ffffff;
+  color: var(--surface);
 }
 
 .opt-wrong {
-  border-color: var(--red) !important;
   background: var(--red-soft) !important;
+  border-color: var(--red-border) !important;
   opacity: 1 !important;
 }
 
 .opt-wrong .opt-letter {
   background: var(--red);
   border-color: var(--red);
-  color: #ffffff;
+  color: var(--surface);
 }
 
 .opt-dim {
@@ -1396,16 +1482,11 @@ onUnmounted(() => {
 
 .opt-mark {
   flex: none;
-  margin-top: 3px;
+  margin-top: 4px;
 }
 
-.opt-mark.ok {
-  color: var(--green);
-}
-
-.opt-mark.bad {
-  color: var(--red);
-}
+.opt-mark.ok { color: var(--green); }
+.opt-mark.bad { color: var(--red); }
 
 .wordbank-grid {
   display: grid;
@@ -1417,35 +1498,39 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 12px;
-  border-radius: var(--radius-sm);
-  border: 1.5px solid var(--border);
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
   background: var(--surface);
-  font-size: 14px;
+  font-size: 14.5px;
   text-align: left;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.bank-btn [lang="en"] {
+  font-family: var(--font-serif);
 }
 
 .bank-btn:enabled:hover {
-  border-color: var(--primary);
-  background: #f8faff;
+  border-color: var(--border-strong);
 }
 
 .bank-btn.used {
-  background: #f1f5f9;
-  color: #94a3b8;
+  background: var(--surface-subtle);
+  color: var(--muted);
   text-decoration: line-through;
 }
 
 .bank-letter {
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--muted);
   min-width: 16px;
 }
 
 .used-mark {
   margin-left: auto;
-  color: #94a3b8;
+  color: var(--muted);
 }
 
 .match-grid {
@@ -1456,50 +1541,69 @@ onUnmounted(() => {
 
 .match-btn {
   height: 38px;
-  border-radius: var(--radius-sm);
-  border: 1.5px solid var(--border);
+  border-radius: 10px;
+  border: 1px solid var(--border);
   background: var(--surface);
-  font-weight: 700;
+  font-weight: 600;
   font-size: 14px;
+  color: var(--ink);
 }
 
 .match-btn:enabled:hover {
-  border-color: var(--primary);
-  background: var(--primary-soft);
-  color: var(--primary);
+  border-color: var(--ink);
 }
 
 /* 解析区 */
 .analysis-box {
   margin-top: 4px;
-  padding: 16px;
-  border-radius: var(--radius-md);
-  background: var(--surface-subtle);
+  padding: 16px 18px;
+  border-radius: 12px;
+  background: var(--surface);
   border: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .analysis-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
   flex-wrap: wrap;
 }
 
-.locate-btn {
+.ans-status {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--primary);
+  gap: 8px;
+  font-size: 13.5px;
+  color: var(--ink);
+}
+
+.sem-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.sem-dot.ok { background: var(--green); }
+.sem-dot.bad { background: var(--red); }
+
+.locate-btn {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  padding-bottom: 1px;
+  border-bottom: 1px solid var(--border-strong);
+  transition: color 0.15s ease, border-color 0.15s ease;
 }
 
 .locate-btn:hover {
-  text-decoration: underline;
+  color: var(--ink);
+  border-bottom-color: var(--ink);
 }
 
 .evidence-quote {
@@ -1507,48 +1611,72 @@ onUnmounted(() => {
   font-size: 13.5px;
   line-height: 1.6;
   padding: 9px 12px;
-  border-left: 3px solid #f59e0b;
-  background: #fffbeb;
+  border-left: 3px solid var(--marker-strong);
+  background: var(--marker-soft);
   border-radius: 0 6px 6px 0;
-  color: #451a03;
+  color: var(--ink);
+}
+
+.ev-label {
+  display: block;
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  margin-bottom: 3px;
 }
 
 .analysis-text {
   font-size: 13.5px;
-  line-height: 1.7;
-  color: var(--ink);
+  line-height: 1.65;
+  color: var(--ink-secondary);
 }
 
 .distractor-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
   padding-top: 8px;
-  border-top: 1px dashed var(--border-strong);
+  border-top: 1px solid var(--border);
 }
 
 .dist-title {
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--muted);
+  margin-bottom: 6px;
 }
 
 .dist-row {
+  display: flex;
+  gap: 8px;
+  padding: 7px 4px;
+  border-top: 1px solid var(--border);
   font-size: 13px;
   line-height: 1.6;
   color: var(--ink-secondary);
-  padding: 5px 8px;
-  border-radius: 6px;
+}
+
+.dist-row:first-of-type {
+  border-top: none;
+}
+
+.dist-letter {
+  font-family: var(--font-serif);
+  font-size: 13.5px;
+  color: var(--ink);
+  min-width: 14px;
 }
 
 .dist-row.my-wrong {
   background: var(--red-soft);
-  color: #881337;
+  border-radius: 6px;
+  padding: 7px 8px;
+  color: var(--ink);
 }
 
 .reason-row {
-  padding-top: 8px;
-  border-top: 1px dashed var(--border-strong);
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1558,29 +1686,30 @@ onUnmounted(() => {
 }
 
 .reason-chip {
-  padding: 3px 9px;
+  padding: 3px 10px;
   border-radius: 999px;
   border: 1px solid var(--border-strong);
   background: var(--surface);
   font-size: 12px;
   color: var(--ink-secondary);
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
 .reason-chip:hover {
-  border-color: var(--primary);
-  color: var(--primary);
+  border-color: var(--ink);
+  color: var(--ink);
 }
 
 .reason-chip.active {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: #ffffff;
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--surface);
 }
 
 .quiz-foot {
-  padding: 12px 20px;
+  padding: 12px 26px 14px;
   border-top: 1px solid var(--border);
-  background: var(--surface-subtle);
+  background: var(--bg);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1591,22 +1720,32 @@ onUnmounted(() => {
 .foot-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .empty-panel {
   max-width: 680px;
-  margin: 40px auto;
-  padding: 40px;
+  margin: 48px auto;
+  padding: 44px;
   text-align: center;
   color: var(--muted);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
 }
 
-@media (max-width: 960px) {
+.empty-icon {
+  color: var(--border-strong);
+}
+
+.empty-panel h3 {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+@media (max-width: 1024px) {
   .dual-pane {
     grid-template-columns: 1fr;
     overflow-y: auto;

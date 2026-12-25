@@ -12,7 +12,7 @@ const props = defineProps({
   evidenceParagraph: { type: Number, default: 0 },
   fontSize: { type: String, default: 'md' }, // sm | md | lg
   highlightCore: { type: Boolean, default: false },
-  coreForms: { type: Object, default: () => new Set() }, // Set<string>
+  coreForms: { type: Object, default: () => new Set() },
   disabledLookup: { type: Boolean, default: false },
 })
 
@@ -54,15 +54,14 @@ const renderedParagraphs = computed(() => {
 const auxTabs = computed(() => {
   if (props.disabledLookup) return []
   const list = []
-  if (props.passage.passage_zh) list.push({ id: 'zh', label: '全文参考译文' })
+  if (props.passage.passage_zh) list.push({ id: 'zh', label: '参考译文' })
   if (props.passage.vocabulary?.length) list.push({ id: 'vocab', label: '重点词汇' })
-  if (props.passage.long_sentence?.sentence) list.push({ id: 'sentence', label: '长难句拆解' })
+  if (props.passage.long_sentence?.sentence) list.push({ id: 'sentence', label: '长难句' })
   return list
 })
 
 async function handleArticleClick(e) {
   if (props.disabledLookup) return
-  // 若用户正在划词复制，不弹出查词气泡
   const selection = window.getSelection()?.toString() || ''
   if (selection.trim().length > 0) return
 
@@ -103,7 +102,11 @@ async function locate(paragraphLabel = '') {
   target?.scrollIntoView({ block: 'center', behavior: 'smooth' })
 }
 
-// 仅在切换不同篇目时才回到文章顶部，同篇答题绝对不跳滚动条！
+function toggleZh() {
+  if (!props.passage.passage_zh) return
+  auxTab.value = auxTab.value === 'zh' ? '' : 'zh'
+}
+
 watch(
   () => props.passage.passage_id,
   async () => {
@@ -114,14 +117,14 @@ watch(
   },
 )
 
-defineExpose({ locate })
+defineExpose({ locate, toggleZh })
 </script>
 
 <template>
   <section class="article-pane" :class="`fs-${fontSize}`">
     <div v-show="!auxTab" ref="scrollRef" class="article-scroll" @click="handleArticleClick">
       <div v-if="!disabledLookup" class="article-hint">
-        提示：单击任意英文单词即可悬浮查词与收藏，拖选可自由复制句子
+        单击英文单词即可悬浮查词与收藏，拖选可自由复制原文
       </div>
       <p
         v-for="(segs, pIdx) in renderedParagraphs"
@@ -130,7 +133,7 @@ defineExpose({ locate })
         :data-para-label="passage.labels?.[pIdx] || ''"
         lang="en"
       >
-        <span class="para-num" :class="{ letter: !!passage.labels?.[pIdx] }">
+        <span class="para-num num" :class="{ letter: !!passage.labels?.[pIdx] }">
           {{ passage.labels?.[pIdx] || String(pIdx + 1).padStart(2, '0') }}
         </span>
         <component
@@ -150,8 +153,8 @@ defineExpose({ locate })
               }"
               @click.stop="emit('select-blank', String(piece.num))"
             >
-              <span class="pill-no">{{ piece.num }}</span>
-              <span>{{ wordbankMap[choices[String(piece.num)]] || '______' }}</span>
+              <span class="pill-no num">{{ piece.num }}</span>
+              <span lang="en">{{ wordbankMap[choices[String(piece.num)]] || '______' }}</span>
             </button>
             <template v-else>
               <template v-for="(tok, tIdx) in piece.tokens" :key="tIdx">
@@ -169,7 +172,7 @@ defineExpose({ locate })
       </p>
     </div>
 
-    <!-- 同屏辅助材料切换（不再弹窗遮挡） -->
+    <!-- 同屏辅助材料 -->
     <div v-if="auxTab && !disabledLookup" class="article-scroll aux-view">
       <template v-if="auxTab === 'zh'">
         <h3 class="aux-title">全文参考译文</h3>
@@ -194,11 +197,7 @@ defineExpose({ locate })
 
     <!-- 底部同屏切换标签 -->
     <div v-if="auxTabs.length" class="aux-bar">
-      <button
-        class="aux-tab"
-        :class="{ active: !auxTab }"
-        @click="auxTab = ''"
-      >
+      <button class="aux-tab" :class="{ active: !auxTab }" @click="auxTab = ''">
         阅读原文
       </button>
       <button
@@ -229,30 +228,31 @@ defineExpose({ locate })
   flex-direction: column;
   min-height: 0;
   min-width: 0;
+  background: var(--bg);
   border-right: 1px solid var(--border);
-  --para-size: 16.5px;
+  --para-size: 17.5px;
 }
 
 .article-pane.fs-sm {
-  --para-size: 15px;
+  --para-size: 15.5px;
 }
 
 .article-pane.fs-lg {
-  --para-size: 18.5px;
+  --para-size: 19px;
 }
 
 .article-scroll {
   flex: 1;
   overflow-y: auto;
-  padding: 20px 26px;
+  padding: 24px 32px;
 }
 
 .article-hint {
   font-size: 12px;
   color: var(--muted);
-  margin-bottom: 14px;
+  margin-bottom: 18px;
   padding-bottom: 10px;
-  border-bottom: 1px dashed var(--border);
+  border-bottom: 1px dashed var(--border-strong);
 }
 
 .article-para {
@@ -262,17 +262,15 @@ defineExpose({ locate })
   font-family: var(--font-serif);
   font-size: var(--para-size);
   line-height: 1.78;
-  color: #1e293b;
+  color: var(--ink-reading);
 }
 
 .para-num {
   position: absolute;
   left: 0;
-  top: 4px;
-  font-family: var(--font-sans);
-  font-size: 12px;
-  font-weight: 600;
-  color: #94a3b8;
+  top: 5px;
+  font-size: 13px;
+  color: var(--muted);
   user-select: none;
 }
 
@@ -282,33 +280,33 @@ defineExpose({ locate })
   line-height: 22px;
   text-align: center;
   border-radius: 6px;
-  background: var(--primary-soft);
-  color: var(--primary);
+  background: var(--surface-subtle);
+  color: var(--ink);
   font-weight: 700;
 }
 
 .w-tok {
   cursor: pointer;
-  border-radius: 3px;
-  transition: background-color 0.1s ease, color 0.1s ease;
+  border-radius: 2px;
 }
 
 .w-tok:hover {
-  background: #e0e7ff;
-  color: #1d4ed8;
+  text-decoration: underline dotted var(--ink) 1.5px;
+  text-underline-offset: 3px;
 }
 
 .w-core {
-  background: #eef2ff;
-  border-bottom: 1.5px solid #818cf8;
-  color: #1e3a8a;
+  background: var(--surface-subtle);
+  border-bottom: 1.5px solid var(--marker-strong);
 }
 
 .evidence-mark {
-  background: #fef08a;
+  background: var(--marker-soft);
+  box-shadow: inset 0 -2px 0 var(--marker);
+  border-radius: 2px;
   color: inherit;
-  padding: 1px 2px;
-  border-radius: 4px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
 
 .cloze-pill {
@@ -316,81 +314,88 @@ defineExpose({ locate })
   align-items: center;
   gap: 5px;
   margin: 0 3px;
-  padding: 1px 9px;
+  padding: 1px 10px;
   border-radius: 6px;
-  border: 1.5px solid #c7d2fe;
-  background: #f5f7ff;
-  color: var(--primary);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink);
   font-family: var(--font-sans);
   font-size: 13px;
   font-weight: 600;
   vertical-align: baseline;
-  transition: all 0.12s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.cloze-pill [lang="en"] {
+  font-family: var(--font-serif);
+  font-weight: 400;
 }
 
 .cloze-pill.filled {
-  background: #eef2ff;
-  border-color: var(--primary);
+  background: var(--surface-subtle);
+  border-color: var(--ink);
 }
 
 .cloze-pill.current,
 .cloze-pill:hover {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: #ffffff;
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--surface);
 }
 
 .pill-no {
-  font-size: 11px;
-  opacity: 0.85;
+  font-size: 11.5px;
+  opacity: 0.72;
 }
 
 .aux-bar {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 10px 20px;
+  padding: 10px 26px;
   border-top: 1px solid var(--border);
-  background: var(--surface-subtle);
+  background: var(--bg);
 }
 
 .aux-tab {
-  padding: 5px 12px;
-  border-radius: 7px;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
   font-size: 13px;
-  font-weight: 600;
-  color: var(--muted);
+  font-weight: 500;
+  color: var(--ink-secondary);
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 
 .aux-tab:hover {
-  background: #e9eef7;
+  background: var(--surface-subtle);
   color: var(--ink);
 }
 
 .aux-tab.active {
-  background: var(--primary-soft);
-  color: var(--primary);
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
 }
 
 .aux-title {
   font-size: 16px;
+  font-weight: 700;
   margin-bottom: 14px;
   color: var(--ink);
 }
 
 .aux-zh {
   white-space: pre-line;
+  font-family: var(--font-sans);
   font-size: 15px;
-  line-height: 1.85;
+  line-height: 1.8;
   color: var(--ink-secondary);
 }
 
 .aux-vocab-item {
-  padding: 10px 14px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--surface-subtle);
-  margin-bottom: 10px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
 }
 
 .aux-vocab-top {
@@ -401,8 +406,10 @@ defineExpose({ locate })
 }
 
 .aux-vocab-top strong {
-  font-size: 15px;
-  color: var(--primary);
+  font-family: var(--font-serif);
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
 }
 
 .aux-vocab-note {
@@ -413,13 +420,13 @@ defineExpose({ locate })
 
 .aux-long-en {
   font-family: var(--font-serif);
-  font-size: 16px;
+  font-size: 17px;
   line-height: 1.7;
-  padding: 14px 16px;
-  border-radius: var(--radius-sm);
-  background: #f8faff;
-  border: 1px solid #dbe4ff;
+  padding: 12px 16px;
+  border-left: 2px solid var(--border-strong);
+  background: var(--surface);
   margin-bottom: 14px;
+  color: var(--ink);
 }
 
 .aux-long-zh {

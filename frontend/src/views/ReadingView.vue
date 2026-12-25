@@ -1745,6 +1745,28 @@ onUnmounted(() => {
   color: var(--ink);
 }
 
+@media (max-width: 1360px) {
+  .ws-topbar {
+    min-height: 50px;
+    padding: 6px 12px;
+    gap: 6px;
+  }
+  .ws-left,
+  .ws-right {
+    gap: 4px;
+  }
+  .ws-title {
+    font-size: 14px;
+  }
+  .sec-pill {
+    padding: 4px 8px;
+    font-size: 12.5px;
+  }
+  .dual-pane {
+    grid-template-columns: 1fr 400px;
+  }
+}
+
 @media (max-width: 1024px) {
   .dual-pane {
     grid-template-columns: 1fr;

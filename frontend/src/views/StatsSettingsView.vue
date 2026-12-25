@@ -17,9 +17,8 @@ const settings = ref(null)
 const saving = ref(false)
 const busyData = ref(false)
 
-// 确认弹窗状态
 const confirmReset = ref(false)
-const pendingRestore = ref(null) // { name, text }
+const pendingRestore = ref(null)
 const backupInput = ref(null)
 const csvInput = ref(null)
 
@@ -36,11 +35,11 @@ const vocabDistList = computed(() => {
   if (!dist) return []
   const total = Object.values(dist).reduce((a, b) => a + b, 0) || 1
   const defs = [
-    { key: '已掌握', color: '#16a34a' },
-    { key: '待复习', color: '#3b5bdb' },
-    { key: '学习中', color: '#f59e0b' },
-    { key: '已斩', color: '#8b5cf6' },
-    { key: '未学', color: '#cbd5e1' },
+    { key: '已掌握', color: 'var(--green)' },
+    { key: '学习中', color: 'var(--marker-strong)' },
+    { key: '待复习', color: 'var(--amber)' },
+    { key: '已斩', color: 'var(--ink)' },
+    { key: '未学', color: 'var(--surface-subtle)' },
   ]
   return defs.map((d) => ({
     ...d,
@@ -171,33 +170,34 @@ onMounted(loadAll)
         <h1>复盘统计与设置</h1>
         <p class="sub">看掌握进度、分题型正确率与错因诊断，所有学习数据均保存在本机</p>
       </div>
-      <div class="seg-tabs">
-        <button class="seg-btn" :class="{ active: tab === 'stats' }" @click="tab = 'stats'">复盘统计</button>
-        <button class="seg-btn" :class="{ active: tab === 'settings' }" @click="tab = 'settings'">计划与存档</button>
-      </div>
     </header>
+
+    <div class="seg-tabs">
+      <button class="seg-btn" :class="{ active: tab === 'stats' }" @click="tab = 'stats'">复盘统计</button>
+      <button class="seg-btn" :class="{ active: tab === 'settings' }" @click="tab = 'settings'">计划与存档</button>
+    </div>
 
     <!-- ========== 复盘统计 ========== -->
     <template v-if="tab === 'stats' && stats">
       <div class="kpi-grid">
         <div class="card kpi-card">
           <span class="kpi-label">已掌握核心词</span>
-          <strong class="kpi-val primary">{{ stats.vocab_summary.mastered }}</strong>
+          <strong class="kpi-val num">{{ stats.vocab_summary.mastered }}</strong>
           <span class="kpi-note">共 {{ stats.vocab_summary.total }} 词 · 已斩 {{ stats.vocab_summary.reduced }}</span>
         </div>
         <div class="card kpi-card">
           <span class="kpi-label">连续专注</span>
-          <strong class="kpi-val green">{{ stats.streak }} 天</strong>
+          <strong class="kpi-val num">{{ stats.streak }} <small>天</small></strong>
           <span class="kpi-note">累计学习 {{ stats.total_minutes }} 分钟</span>
         </div>
         <div class="card kpi-card">
           <span class="kpi-label">阅读综合正确率</span>
-          <strong class="kpi-val primary">{{ stats.reading_summary.accuracy }}%</strong>
+          <strong class="kpi-val num">{{ stats.reading_summary.accuracy }}<small>%</small></strong>
           <span class="kpi-note">累计 {{ stats.reading_summary.answered }} 题 · 完卷 {{ stats.reading_summary.completed_papers }}/{{ stats.reading_summary.total_papers }} 套</span>
         </div>
         <div class="card kpi-card">
           <span class="kpi-label">待强化项</span>
-          <strong class="kpi-val amber">{{ stats.vocab_summary.wrong + stats.reading_summary.mistakes }}</strong>
+          <strong class="kpi-val num">{{ stats.vocab_summary.wrong + stats.reading_summary.mistakes }}</strong>
           <span class="kpi-note">错词 {{ stats.vocab_summary.wrong }} 个 · 阅读错题 {{ stats.reading_summary.mistakes }} 道</span>
         </div>
       </div>
@@ -218,7 +218,7 @@ onMounted(loadAll)
           <div v-for="item in vocabDistList" :key="item.key" class="legend-item">
             <span class="dot" :style="{ background: item.color }"></span>
             <span>{{ item.key }}</span>
-            <strong>{{ item.count }}</strong>
+            <strong class="num">{{ item.count }}</strong>
           </div>
         </div>
       </section>
@@ -231,14 +231,10 @@ onMounted(loadAll)
             <div v-for="(val, name) in stats.by_kind" :key="name" class="kind-row">
               <div class="kind-head">
                 <strong>{{ name }}</strong>
-                <span>{{ val.total ? `${val.accuracy}%（${val.correct}/${val.total} 题）` : '暂未练习' }}</span>
+                <span class="num">{{ val.total ? `${val.accuracy}%（${val.correct}/${val.total} 题）` : '暂未练习' }}</span>
               </div>
               <div class="progress-track">
-                <div
-                  class="progress-fill"
-                  :class="{ green: val.accuracy >= 70 }"
-                  :style="{ width: val.accuracy + '%' }"
-                ></div>
+                <div class="progress-fill" :style="{ width: val.accuracy + '%' }"></div>
               </div>
             </div>
           </div>
@@ -250,7 +246,7 @@ onMounted(loadAll)
             <div v-for="w in stats.weak_points" :key="w.reason" class="weak-item">
               <div class="weak-head">
                 <strong>{{ w.reason }}</strong>
-                <span class="badge badge-amber">{{ w.count }} 题 · {{ w.share }}%</span>
+                <span class="weak-count num">{{ w.count }} 题 · {{ w.share }}%</span>
               </div>
               <p>{{ w.advice }}</p>
             </div>
@@ -275,17 +271,17 @@ onMounted(loadAll)
                 <th>时间</th>
                 <th>题型</th>
                 <th>篇目</th>
-                <th>成绩</th>
-                <th>用时</th>
+                <th class="col-num">成绩</th>
+                <th class="col-num">用时</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="(s, idx) in stats.recent_sessions" :key="idx">
-                <td>{{ (s.date || '').replace('T', ' ') }}</td>
+                <td class="num muted-cell">{{ (s.date || '').replace('T', ' ') }}</td>
                 <td><span class="badge">{{ s.category }}</span></td>
                 <td>{{ s.title }}</td>
-                <td><strong>{{ s.score }} / {{ s.total }}</strong></td>
-                <td>{{ formatDuration(s.seconds) }}</td>
+                <td class="col-num"><strong class="num">{{ s.score }} / {{ s.total }}</strong></td>
+                <td class="col-num num muted-cell">{{ formatDuration(s.seconds) }}</td>
               </tr>
             </tbody>
           </table>
@@ -390,128 +386,138 @@ onMounted(loadAll)
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 18px;
-}
-
-.page-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  flex-wrap: wrap;
+  gap: 20px;
 }
 
 .page-head h1 {
-  font-size: 24px;
+  font-size: 28px;
   font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--ink);
 }
 
 .sub {
-  margin-top: 4px;
-  font-size: 13.5px;
+  margin-top: 6px;
+  font-size: 14px;
   color: var(--muted);
 }
 
 .seg-tabs {
-  display: inline-flex;
-  padding: 4px;
-  border-radius: 10px;
-  background: #e9eef7;
-  gap: 2px;
+  display: flex;
+  align-items: center;
+  gap: 26px;
+  border-bottom: 1px solid var(--border);
 }
 
 .seg-btn {
-  padding: 6px 16px;
-  border-radius: 7px;
-  font-size: 13.5px;
-  font-weight: 600;
+  padding: 8px 0 12px;
+  font-size: 14px;
+  font-weight: 500;
   color: var(--muted);
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.seg-btn:hover {
+  color: var(--ink);
 }
 
 .seg-btn.active {
-  background: var(--surface);
-  color: var(--primary);
-  box-shadow: var(--shadow-sm);
+  color: var(--ink);
+  font-weight: 600;
+  border-bottom-color: var(--ink);
 }
 
 .kpi-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px;
+  gap: 16px;
 }
 
 .kpi-card {
-  padding: 18px 20px;
+  padding: 20px 22px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 
 .kpi-label {
   font-size: 12.5px;
   color: var(--muted);
-  font-weight: 600;
 }
 
 .kpi-val {
-  font-size: 26px;
-  font-weight: 800;
+  font-size: 32px;
+  font-weight: 400;
   letter-spacing: -0.02em;
+  line-height: 1.1;
+  color: var(--ink);
 }
 
-.kpi-val.primary { color: var(--primary); }
-.kpi-val.green { color: var(--green); }
-.kpi-val.amber { color: var(--amber); }
+.kpi-val small {
+  font-size: 16px;
+  color: var(--muted);
+}
 
 .kpi-note {
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--muted);
 }
 
 .panel-block {
-  padding: 22px 24px;
+  padding: 22px 26px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
 }
 
 .panel-block h2 {
   font-size: 16px;
   font-weight: 700;
+  color: var(--ink);
 }
 
 .stack-bar {
-  height: 14px;
-  border-radius: 999px;
+  height: 8px;
+  border-radius: 4px;
   overflow: hidden;
   display: flex;
-  background: #e2e8f0;
+  gap: 2px;
+  background: var(--surface-subtle);
 }
 
 .stack-seg {
   height: 100%;
-  transition: width 0.3s ease;
+  border-radius: 4px;
+  transition: width 0.25s ease;
 }
 
 .dist-legend {
   display: flex;
   align-items: center;
-  gap: 20px;
+  gap: 24px;
   flex-wrap: wrap;
 }
 
 .legend-item {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   font-size: 13px;
   color: var(--ink-secondary);
 }
 
+.legend-item strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
 .dot {
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
+  border: 1px solid var(--border);
 }
 
 .two-col {
@@ -524,14 +530,15 @@ onMounted(loadAll)
 .weak-list {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
 }
 
 .kind-head {
   display: flex;
   justify-content: space-between;
+  align-items: baseline;
   font-size: 13.5px;
-  margin-bottom: 6px;
+  margin-bottom: 7px;
 }
 
 .kind-head span {
@@ -539,22 +546,28 @@ onMounted(loadAll)
 }
 
 .weak-item {
-  padding: 12px 14px;
-  border-radius: var(--radius-sm);
-  background: var(--surface-subtle);
-  border: 1px solid var(--border);
+  padding: 4px 0 4px 14px;
+  border-left: 3px solid var(--amber);
 }
 
 .weak-head {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
-  margin-bottom: 5px;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+
+.weak-count {
+  font-size: 12.5px;
+  color: var(--amber);
+  font-weight: 600;
 }
 
 .weak-item p {
   font-size: 13px;
-  color: var(--muted);
+  color: var(--ink-secondary);
+  line-height: 1.6;
 }
 
 .muted-tip {
@@ -575,15 +588,22 @@ onMounted(loadAll)
 .data-table th,
 .data-table td {
   text-align: left;
-  padding: 10px 12px;
+  padding: 11px 12px;
   border-bottom: 1px solid var(--border);
 }
 
 .data-table th {
   color: var(--muted);
-  font-weight: 600;
-  font-size: 12.5px;
-  background: var(--surface-subtle);
+  font-weight: 500;
+  font-size: 12px;
+}
+
+.data-table .col-num {
+  text-align: right;
+}
+
+.muted-cell {
+  color: var(--muted);
 }
 
 .form-grid {
@@ -596,7 +616,7 @@ onMounted(loadAll)
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: 13.5px;
+  font-size: 13px;
   color: var(--ink-secondary);
 }
 
@@ -605,11 +625,12 @@ onMounted(loadAll)
   align-items: center;
   gap: 8px;
   font-size: 14px;
+  color: var(--ink);
   cursor: pointer;
 }
 
 .switch-row input {
-  accent-color: var(--primary);
+  accent-color: var(--ink);
 }
 
 .form-foot {
@@ -624,10 +645,9 @@ onMounted(loadAll)
 
 .path-info code,
 .csv-tip code {
-  padding: 2px 6px;
+  padding: 2px 7px;
   border-radius: 5px;
   background: var(--surface-subtle);
-  border: 1px solid var(--border);
   font-size: 12.5px;
   color: var(--ink);
 }
@@ -651,16 +671,15 @@ onMounted(loadAll)
   flex-wrap: wrap;
   padding: 12px 16px;
   border-radius: var(--radius-sm);
-  background: var(--amber-soft);
-  border: 1px solid var(--amber-border);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--amber);
   font-size: 13.5px;
-  color: #78350f;
+  color: var(--ink-secondary);
 }
 
 .inline-confirm.danger {
-  background: var(--red-soft);
-  border-color: var(--red-border);
-  color: #881337;
+  border-left-color: var(--red);
 }
 
 @media (max-width: 900px) {

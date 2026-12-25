@@ -90,7 +90,7 @@ async function toggleStar(wordObj) {
       total.value = Math.max(0, total.value - 1)
       selected.value = items.value[0] || null
     }
-    emit('toast', res.starred ? `已收藏「${res.word}」` : `已移出生词本`)
+    emit('toast', res.starred ? `已收藏「${res.word}」` : '已移出生词本')
   } catch (err) {
     emit('toast', err.message, 'error')
   } finally {
@@ -122,8 +122,8 @@ async function toggleReduce(wordObj) {
 const emptyHints = {
   all: '没有匹配到符合条件的单词，可以试试清空筛选。',
   star: '生词本还是空的。在背词卡片或阅读文章中点一下星标即可收藏。',
-  wrong: '太棒了，目前没有待强化错词！背词时评为“忘记”的词会自动收录到这里。',
-  reduced: '还没有已斩词。背词遇到很熟悉的简单词时按 X 斩词后会在这里保留，随时可恢复。',
+  wrong: '目前没有待强化错词。背词时评为“忘记”的词会自动收录到这里。',
+  reduced: '还没有已斩词。背词遇到熟悉的词时按 X 斩词后会在这里保留，随时可恢复。',
 }
 </script>
 
@@ -177,7 +177,7 @@ const emptyHints = {
     <!-- 左右分栏列表与详情 -->
     <div v-if="items.length" class="lib-body">
       <div class="lib-list">
-        <div class="list-count">共 {{ total }} 个单词</div>
+        <div class="list-count">共 <span class="num">{{ total }}</span> 个单词</div>
         <button
           v-for="item in items"
           :key="item.word"
@@ -188,7 +188,7 @@ const emptyHints = {
           <div class="row-top">
             <strong lang="en">{{ item.word }}</strong>
             <div class="row-tags">
-              <span v-if="item.exam_freq > 0" class="freq-mini">{{ item.exam_freq }}次</span>
+              <span v-if="item.exam_freq > 0" class="freq-mini num">{{ item.exam_freq }}次</span>
               <Icon v-if="item.starred" name="star" :size="13" class="mini-star" />
             </div>
           </div>
@@ -202,18 +202,20 @@ const emptyHints = {
 
       <article v-if="selected" class="lib-detail">
         <div class="detail-top">
+          <div class="detail-badges">
+            <span class="badge">{{ selected.tier }}</span>
+            <span class="badge">{{ selected.state.status }}</span>
+            <span v-if="selected.exam_freq > 0" class="badge">
+              真题出现 {{ selected.exam_freq }} 次
+            </span>
+          </div>
           <div class="detail-head">
             <h2 lang="en">{{ selected.word }}</h2>
             <PronounceButton :word="selected.word" />
           </div>
-          <div class="detail-badges">
-            <span v-if="selected.phonetic" class="phonetic">/{{ selected.phonetic }}/</span>
-            <span v-if="selected.pos" class="pos">{{ selected.pos }}</span>
-            <span class="badge">{{ selected.tier }}</span>
-            <span class="badge badge-primary">{{ selected.state.status }}</span>
-            <span v-if="selected.exam_freq > 0" class="badge badge-green">
-              真题出现 {{ selected.exam_freq }} 次
-            </span>
+          <div class="detail-phonetic">
+            <span v-if="selected.phonetic" class="phonetic" lang="en">/{{ selected.phonetic }}/</span>
+            <span v-if="selected.pos" class="pos" lang="en">{{ selected.pos }}</span>
           </div>
         </div>
 
@@ -236,28 +238,28 @@ const emptyHints = {
         </div>
 
         <div class="detail-stats">
-          <span>累计学习 {{ selected.state.seen }} 次</span>
-          <span>遗忘 {{ selected.state.wrong_count }} 次</span>
+          <span>累计学习 <strong class="num">{{ selected.state.seen }}</strong> 次</span>
+          <span>遗忘 <strong class="num">{{ selected.state.wrong_count }}</strong> 次</span>
           <span v-if="selected.state.next_review && !selected.state.reduced">
-            下次复习：{{ selected.state.next_review }}
+            下次复习：<span class="num">{{ selected.state.next_review }}</span>
           </span>
         </div>
 
         <div v-if="selected.exam_examples?.length" class="detail-section">
           <h3>真题原句语境</h3>
-          <div v-for="(ex, idx) in selected.exam_examples" :key="idx" class="ex-card">
+          <div v-for="(ex, idx) in selected.exam_examples" :key="idx" class="ex-quote">
             <p lang="en">
               <template v-for="(p, pIdx) in [splitHighlight(ex.sentence, ex.matched_word || selected.word)]" :key="pIdx">
-                {{ p[0] }}<mark v-if="p[1]">{{ p[1] }}</mark>{{ p[2] }}
+                {{ p[0] }}<mark v-if="p[1]" class="hl">{{ p[1] }}</mark>{{ p[2] }}
               </template>
             </p>
             <div class="ex-foot">
-              <span>{{ ex.exam_label }} · {{ ex.section }}</span>
               <button
                 class="jump-btn"
                 @click="emit('open-reading', { passageId: ex.passage_id, sentence: ex.sentence })"
               >
-                去真题精读 <Icon name="external" :size="12" />
+                {{ ex.exam_label }} · {{ ex.section }}
+                <Icon name="external" :size="12" />
               </button>
             </div>
           </div>
@@ -265,7 +267,7 @@ const emptyHints = {
 
         <div v-else-if="selected.example" class="detail-section">
           <h3>词库例句</h3>
-          <div class="ex-card">
+          <div class="ex-quote">
             <p lang="en">{{ selected.example }}</p>
             <p v-if="selected.example_zh" class="ex-zh">{{ selected.example_zh }}</p>
           </div>
@@ -273,15 +275,17 @@ const emptyHints = {
 
         <div v-if="selected.exam_notes?.length" class="detail-section">
           <h3>真题考点搭配</h3>
-          <ul class="notes-list">
-            <li v-for="(n, idx) in selected.exam_notes" :key="idx">{{ n }}</li>
-          </ul>
+          <div class="notes-wrap">
+            <span v-for="(n, idx) in selected.exam_notes" :key="idx" class="badge note-pill">{{ n }}</span>
+          </div>
         </div>
       </article>
     </div>
 
     <div v-else class="lib-empty">
-      <p>{{ loading ? '正在加载词库…' : emptyHints[tab] }}</p>
+      <Icon name="search" :size="38" class="empty-icon" />
+      <h3>{{ loading ? '正在加载词库…' : '暂无符合条件的单词' }}</h3>
+      <p v-if="!loading">{{ emptyHints[tab] }}</p>
     </div>
   </section>
 </template>
@@ -290,7 +294,7 @@ const emptyHints = {
 .library-shell {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 148px);
+  height: calc(100vh - 156px);
   min-height: 460px;
   overflow: hidden;
 }
@@ -298,7 +302,7 @@ const emptyHints = {
 .lib-toolbar {
   padding: 14px 18px;
   border-bottom: 1px solid var(--border);
-  background: var(--surface-subtle);
+  background: var(--surface);
   display: flex;
   align-items: center;
   gap: 10px;
@@ -313,7 +317,7 @@ const emptyHints = {
 
 .search-icon {
   position: absolute;
-  left: 11px;
+  left: 12px;
   top: 50%;
   transform: translateY(-50%);
   color: var(--muted);
@@ -322,8 +326,8 @@ const emptyHints = {
 
 .search-input {
   width: 100%;
-  height: 34px;
-  padding-left: 34px;
+  height: 38px;
+  padding-left: 36px;
 }
 
 .lib-body {
@@ -336,22 +340,22 @@ const emptyHints = {
 .lib-list {
   border-right: 1px solid var(--border);
   overflow-y: auto;
-  padding: 8px;
   display: flex;
   flex-direction: column;
-  gap: 3px;
 }
 
 .list-count {
-  padding: 4px 10px 8px;
+  padding: 10px 16px;
   font-size: 12px;
   color: var(--muted);
+  border-bottom: 1px solid var(--border);
 }
 
 .word-row {
   text-align: left;
-  padding: 9px 11px;
-  border-radius: var(--radius-sm);
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  border-left: 3px solid transparent;
   transition: background-color 0.12s ease;
 }
 
@@ -360,11 +364,8 @@ const emptyHints = {
 }
 
 .word-row.active {
-  background: var(--primary-soft);
-}
-
-.word-row.active strong {
-  color: var(--primary);
+  background: var(--surface-subtle);
+  border-left-color: var(--ink);
 }
 
 .row-top {
@@ -375,52 +376,58 @@ const emptyHints = {
 }
 
 .row-top strong {
-  font-size: 14.5px;
+  font-family: var(--font-serif);
+  font-size: 17px;
+  font-weight: 400;
+  color: var(--ink);
 }
 
 .row-tags {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
 }
 
 .freq-mini {
-  font-size: 11px;
-  color: var(--primary);
-  background: #e0e7ff;
-  padding: 1px 6px;
-  border-radius: 999px;
-  font-weight: 600;
+  font-size: 11.5px;
+  color: var(--muted);
 }
 
 .mini-star {
-  color: #d97706;
-  fill: #f59e0b;
+  color: var(--marker-strong);
+  fill: var(--marker-strong);
 }
 
 .row-meaning {
-  margin-top: 2px;
-  font-size: 12.5px;
-  color: var(--muted);
+  margin-top: 3px;
+  font-size: 13px;
+  color: var(--ink-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .load-more {
-  margin-top: 6px;
-  width: 100%;
+  margin: 10px 14px;
 }
 
 .lib-detail {
   overflow-y: auto;
-  padding: 26px 30px;
+  padding: 28px 34px;
   display: flex;
   flex-direction: column;
   gap: 16px;
 }
 
+.detail-badges {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .detail-head {
+  margin-top: 10px;
   display: flex;
   align-items: center;
   gap: 14px;
@@ -428,39 +435,42 @@ const emptyHints = {
 }
 
 .detail-head h2 {
-  font-size: 28px;
-  font-weight: 800;
-  letter-spacing: -0.02em;
+  font-family: var(--font-serif);
+  font-size: 40px;
+  font-weight: 400;
+  letter-spacing: -0.025em;
+  line-height: 1.1;
+  color: var(--ink);
 }
 
-.detail-badges {
-  margin-top: 8px;
+.detail-phonetic {
+  margin-top: 6px;
   display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 12px;
 }
 
 .phonetic {
-  font-size: 14px;
-  color: var(--muted);
-}
-
-.pos {
-  font-size: 13px;
-  font-style: italic;
-  font-weight: 600;
+  font-family: var(--font-serif);
+  font-size: 16px;
   color: var(--ink-secondary);
 }
 
+.pos {
+  font-family: var(--font-serif);
+  font-size: 14.5px;
+  font-style: italic;
+  color: var(--muted);
+}
+
 .detail-meaning {
-  padding: 14px 16px;
+  padding: 14px 18px;
   border-radius: var(--radius-md);
   background: var(--surface-subtle);
-  border: 1px solid var(--border);
-  font-size: 15.5px;
+  font-size: 16px;
   font-weight: 600;
-  line-height: 1.65;
+  line-height: 1.6;
+  color: var(--ink);
 }
 
 .detail-actions {
@@ -471,93 +481,103 @@ const emptyHints = {
 
 .detail-stats {
   display: flex;
-  gap: 16px;
+  gap: 18px;
   flex-wrap: wrap;
   font-size: 13px;
   color: var(--muted);
 }
 
 .detail-section {
-  padding-top: 14px;
+  padding-top: 16px;
   border-top: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .detail-section h3 {
-  font-size: 14px;
-  color: var(--ink-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
 }
 
-.ex-card {
-  padding: 12px 15px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: #ffffff;
+.ex-quote {
+  padding-left: 14px;
+  border-left: 2px solid var(--border-strong);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
-.ex-card p {
+.ex-quote p {
   font-family: var(--font-serif);
-  font-size: 15px;
+  font-size: 16.5px;
   line-height: 1.6;
-}
-
-.ex-card mark {
-  background: #dbe4ff;
-  color: #1d4ed8;
-  padding: 0 4px;
-  border-radius: 4px;
-  font-weight: 700;
+  color: var(--ink);
 }
 
 .ex-zh {
-  margin-top: 6px;
   font-family: var(--font-sans) !important;
   font-size: 13px !important;
-  color: var(--muted);
+  color: var(--ink-secondary) !important;
 }
 
 .ex-foot {
-  margin-top: 8px;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 12px;
-  color: var(--muted);
 }
 
 .jump-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   font-size: 12.5px;
-  font-weight: 600;
-  color: var(--primary);
+  color: var(--muted);
+  padding-bottom: 2px;
+  border-bottom: 1px solid var(--border-strong);
+  transition: color 0.15s ease, border-color 0.15s ease;
 }
 
 .jump-btn:hover {
-  text-decoration: underline;
+  color: var(--ink);
+  border-bottom-color: var(--ink);
 }
 
-.notes-list {
-  margin: 0;
-  padding-left: 18px;
-  font-size: 13.5px;
-  color: var(--ink-secondary);
+.notes-wrap {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.note-pill {
+  height: auto;
+  padding: 5px 10px;
+  line-height: 1.4;
 }
 
 .lib-empty {
   flex: 1;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
   padding: 40px;
+  text-align: center;
+  gap: 8px;
+}
+
+.empty-icon {
+  color: var(--border-strong);
+}
+
+.lib-empty h3 {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.lib-empty p {
+  font-size: 13px;
   color: var(--muted);
-  font-size: 14px;
 }
 
 @media (max-width: 820px) {

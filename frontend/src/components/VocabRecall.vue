@@ -20,7 +20,6 @@ const detailWord = ref(null)
 const lastRated = ref(null)
 const pronouncer = ref(null)
 
-// 当前展示的词（详情态锁定刚刚评完的词，回忆态显示队列队首）
 const activeWord = computed(() => (phase.value === 'detail' ? detailWord.value : props.session.current_word))
 const isDetail = computed(() => phase.value === 'detail' && !!detailWord.value)
 
@@ -44,9 +43,9 @@ const hintParts = computed(() => {
 })
 
 const ratingMeta = {
-  know: { label: '认识', cls: 'know', key: '1', tip: '记忆加深，推迟下次复习' },
-  fuzzy: { label: '模糊', cls: 'fuzzy', key: '2', tip: '本轮稍后再现，明天继续巩固' },
-  forget: { label: '忘记', cls: 'forget', key: '3', tip: '本轮很快重现，加入待强化' },
+  know: { label: '认识', cls: 'know', key: '1', tip: '推迟下次复习' },
+  fuzzy: { label: '模糊', cls: 'fuzzy', key: '2', tip: '本轮稍后再现' },
+  forget: { label: '忘记', cls: 'forget', key: '3', tip: '很快重现' },
 }
 
 watch(
@@ -200,28 +199,28 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
 
 <template>
   <section class="recall-shell card">
-    <!-- 顶栏：进度与收藏 -->
+    <!-- 顶栏：模式名 + 细进度条 + 数字 + 星标 -->
     <div class="recall-head">
-      <div class="head-meta">
-        <span class="badge badge-primary">{{ VOCAB_MODES[session.mode] || session.mode }}</span>
-        <span class="progress-num">{{ session.done }} / {{ session.total }}</span>
-      </div>
+      <span class="mode-text">{{ VOCAB_MODES[session.mode] || session.mode }}</span>
       <div class="head-bar">
-        <div class="progress-track">
-          <div class="progress-fill" :style="{ width: progressPercent + '%' }"></div>
+        <div class="thin-track">
+          <div class="thin-fill" :style="{ width: progressPercent + '%' }"></div>
         </div>
       </div>
       <div class="head-right">
+        <span class="progress-num num">
+          {{ session.done }}<small> / {{ session.total }}</small>
+        </span>
         <button
           v-if="activeWord"
-          class="btn btn-sm"
-          :class="activeWord.starred ? 'btn-soft' : 'btn-ghost'"
+          class="star-icon-btn"
           :disabled="busy"
-          title="收藏到生词本 (S)"
+          :title="activeWord.starred ? '移出生词本 (S)' : '加入生词本 (S)'"
+          :aria-label="activeWord.starred ? '移出生词本' : '加入生词本'"
+          :aria-pressed="activeWord.starred"
           @click="toggleStar"
         >
-          <Icon name="star" :size="15" :class="{ 'star-filled': activeWord.starred }" />
-          {{ activeWord.starred ? '已收藏' : '生词本' }}
+          <Icon name="star" :size="18" :class="{ 'star-filled': activeWord.starred }" />
         </button>
       </div>
     </div>
@@ -229,6 +228,13 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
     <!-- 主内容区 -->
     <div v-if="activeWord" class="recall-body">
       <div class="word-hero">
+        <div class="word-tags">
+          <span v-if="activeWord.tier" class="badge">{{ activeWord.tier }}</span>
+          <span v-if="activeWord.exam_freq > 0" class="badge">
+            近3年真题出现 {{ activeWord.exam_freq }} 次
+          </span>
+        </div>
+
         <div class="word-line">
           <h1 lang="en" class="headword">{{ activeWord.word }}</h1>
           <PronounceButton
@@ -239,62 +245,69 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
         </div>
 
         <div class="word-meta-row">
-          <span v-if="activeWord.phonetic" class="phonetic">/{{ activeWord.phonetic }}/</span>
-          <span v-if="activeWord.pos" class="pos-tag">{{ activeWord.pos }}</span>
-          <span v-if="activeWord.tier" class="badge">{{ activeWord.tier }}</span>
-          <span v-if="activeWord.exam_freq > 0" class="badge badge-primary">
-            近3年真题出现 {{ activeWord.exam_freq }} 次
-          </span>
+          <span v-if="activeWord.phonetic" class="phonetic" lang="en">/{{ activeWord.phonetic }}/</span>
+          <span v-if="activeWord.pos" class="pos-tag" lang="en">{{ activeWord.pos }}</span>
         </div>
       </div>
 
-      <!-- 回忆态：可选真题语境提示 -->
+      <div class="dashed-divider" aria-hidden="true"></div>
+
+      <!-- 回忆态 -->
       <div v-if="!isDetail" class="recall-stage">
         <div v-if="showHint" class="hint-box">
           <div class="hint-title">
-            <Icon name="sparkles" :size="15" />
-            {{ primaryExample ? '六级真题语境提示（结合语境回忆词义）' : '例句提示' }}
+            {{ primaryExample ? '真题语境' : '例句提示' }}
           </div>
           <template v-if="hintParts[0] || hintParts[1]">
             <p class="sentence-en" lang="en">
-              {{ hintParts[0] }}<mark v-if="hintParts[1]">{{ hintParts[1] }}</mark>{{ hintParts[2] }}
+              {{ hintParts[0] }}<mark v-if="hintParts[1]" class="hl">{{ hintParts[1] }}</mark>{{ hintParts[2] }}
             </p>
             <div v-if="primaryExample" class="source-row">
-              <span>{{ primaryExample.exam_label }} · {{ primaryExample.section }}</span>
+              <button
+                class="source-link"
+                @click="emit('open-reading', { passageId: primaryExample.passage_id, sentence: primaryExample.sentence })"
+              >
+                {{ primaryExample.exam_label }} · {{ primaryExample.section }}
+                <Icon name="external" :size="12" />
+              </button>
             </div>
           </template>
           <p v-else class="no-hint">该词暂无内置真题例句，可直接根据单词与音标评定。</p>
         </div>
 
         <div v-else class="prompt-actions">
+          <div class="masked-box">
+            <p class="recall-tip">先在脑中回想中文意思，再按下方按钮评定熟练度</p>
+          </div>
           <button
             v-if="primaryExample || activeWord.example"
-            class="btn btn-soft"
+            class="btn btn-soft btn-sm"
             @click="showHint = true"
           >
-            <Icon name="sparkles" :size="15" />
-            先看一句真题原句提示
+            真题语境提示
             <kbd>H</kbd>
           </button>
-          <p class="recall-tip">先在脑中回想中文意思，再按下方按钮评定熟练度</p>
         </div>
       </div>
 
-      <!-- 详情确认态：完整释义 + 所有真题原句 + 搭配 + 复习反馈 -->
+      <!-- 详情确认态 -->
       <div v-else class="detail-stage">
-        <div v-if="lastRated" class="rated-banner" :class="lastRated.rating">
-          <span>
+        <div v-if="lastRated" class="rated-banner">
+          <span class="rated-left">
+            <i class="sem-dot" :class="lastRated.rating"></i>
             <strong>已评定：{{ ratingMeta[lastRated.rating]?.label }}</strong>
-            ·
-            <template v-if="lastRated.requeued">
-              本轮稍后还会再次出现强化，跨日安排：{{ lastRated.next_review }}
-            </template>
-            <template v-else>
-              当前状态「{{ lastRated.status }}」，下次复习：{{ lastRated.next_review }}
-            </template>
+            <span class="rated-sep">·</span>
+            <span class="rated-desc">
+              <template v-if="lastRated.requeued">
+                本轮稍后再次强化，跨日安排 {{ lastRated.next_review }}
+              </template>
+              <template v-else>
+                {{ lastRated.status }} · 下次复习 {{ lastRated.next_review }}
+              </template>
+            </span>
           </span>
-          <button v-if="session.can_undo" class="undo-inline" :disabled="busy" @click="undoLast">
-            点错了？撤销 <kbd>Z</kbd>
+          <button v-if="session.can_undo" class="btn btn-ghost btn-sm" :disabled="busy" @click="undoLast">
+            撤销 <kbd>Z</kbd>
           </button>
         </div>
 
@@ -303,63 +316,61 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
           <p class="meaning-text">{{ activeWord.meaning }}</p>
         </div>
 
-        <!-- 全部真题例句（不再只截断第 1 条） -->
         <div v-if="examExamples.length" class="examples-block">
-          <div class="block-label">六级真题原句（共 {{ examExamples.length }} 句）</div>
-          <div v-for="(ex, idx) in examExamples" :key="idx" class="example-item">
-            <p class="sentence-en" lang="en">
+          <div class="block-label">真题语境（{{ examExamples.length }} 句）</div>
+          <div v-for="(ex, idx) in examExamples" :key="idx" class="example-row">
+            <p class="sentence-detail" lang="en">
               <template v-for="(part, pIdx) in [splitHighlight(ex.sentence, ex.matched_word || activeWord.word)]" :key="pIdx">
-                {{ part[0] }}<mark v-if="part[1]">{{ part[1] }}</mark>{{ part[2] }}
+                {{ part[0] }}<mark v-if="part[1]" class="hl">{{ part[1] }}</mark>{{ part[2] }}
               </template>
             </p>
-            <div class="example-foot">
-              <span class="source-tag">{{ ex.exam_label }} · {{ ex.section }}</span>
+            <div class="source-row">
               <button
-                class="jump-link"
+                class="source-link"
                 @click="emit('open-reading', { passageId: ex.passage_id, sentence: ex.sentence })"
               >
-                去该篇真题精读
-                <Icon name="external" :size="13" />
+                {{ ex.exam_label }} · {{ ex.section }}
+                <Icon name="external" :size="12" />
               </button>
             </div>
           </div>
         </div>
 
-        <!-- 词库双语例句 -->
         <div v-else-if="activeWord.example" class="examples-block">
           <div class="block-label">例句</div>
-          <div class="example-item">
-            <p class="sentence-en" lang="en">{{ activeWord.example }}</p>
+          <div class="example-row">
+            <p class="sentence-detail" lang="en">{{ activeWord.example }}</p>
             <p v-if="activeWord.example_zh" class="sentence-zh">{{ activeWord.example_zh }}</p>
           </div>
         </div>
 
-        <!-- 真题考点搭配笔记 -->
         <div v-if="activeWord.exam_notes?.length" class="notes-block">
           <div class="block-label">真题常考搭配</div>
-          <ul>
-            <li v-for="(note, nIdx) in activeWord.exam_notes" :key="nIdx">{{ note }}</li>
-          </ul>
+          <div class="notes-badges">
+            <span v-for="(note, nIdx) in activeWord.exam_notes" :key="nIdx" class="badge note-pill">
+              {{ note }}
+            </span>
+          </div>
         </div>
       </div>
     </div>
 
     <!-- 队列完成空态 -->
     <div v-else class="done-stage">
-      <div class="done-icon">
-        <Icon name="check" :size="30" />
+      <div class="done-check" aria-hidden="true">
+        <Icon name="check" :size="48" />
       </div>
-      <h2>{{ session.total ? '本轮背词已全部完成！' : '当前队列暂无待练单词' }}</h2>
+      <h2>{{ session.total ? '本轮背词已全部完成' : '当前队列暂无待练单词' }}</h2>
       <p>
         {{
           session.total
             ? `本轮共完成 ${session.total} 个单词，记忆曲线已自动排入后续复习计划。`
-            : '可以切换其他专项队列（如只学新词、生词本），或到统计与设置中调大每日目标。'
+            : '可以切换其他专项队列（如只学新词、生词本），或在设置中调整每日目标。'
         }}
       </p>
       <div class="done-actions">
         <button class="btn btn-primary" @click="emit('open-reading', {})">
-          去做一篇真题阅读巩固
+          去做一篇真题阅读
           <Icon name="arrowRight" :size="16" />
         </button>
         <button v-if="session.can_undo" class="btn" @click="undoLast">
@@ -380,19 +391,27 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
             :disabled="busy"
             @click="rate(key)"
           >
-            <span class="rate-top">
-              <kbd>{{ ratingMeta[key].key }}</kbd>
+            <i class="sem-dot" :class="key"></i>
+            <span class="rate-copy">
               <strong>{{ ratingMeta[key].label }}</strong>
+              <small>{{ ratingMeta[key].tip }}</small>
             </span>
-            <small>{{ ratingMeta[key].tip }}</small>
+            <kbd class="rate-kbd" :class="key">{{ ratingMeta[key].key }}</kbd>
           </button>
         </div>
+
         <div class="aux-row">
-          <button class="btn btn-ghost btn-sm" :disabled="busy || !session.can_undo" @click="undoLast">
-            <Icon name="undo" :size="14" /> 撤销上一步 <kbd>Z</kbd>
+          <button v-if="primaryExample || activeWord.example" class="aux-btn" @click="showHint = true">
+            <kbd>H</kbd> 真题提示
           </button>
-          <button class="btn btn-ghost btn-sm" :disabled="busy" @click="reduceCurrent">
-            <Icon name="skip" :size="14" /> 太简单，斩词 <kbd>X</kbd>
+          <button class="aux-btn" :disabled="busy || !session.can_undo" @click="undoLast">
+            <kbd>Z</kbd> 撤销
+          </button>
+          <button class="aux-btn" :disabled="busy" @click="reduceCurrent">
+            <kbd>X</kbd> 太简单
+          </button>
+          <button class="aux-btn" :disabled="busy" @click="toggleStar">
+            <kbd>S</kbd> {{ activeWord.starred ? '移出生词本' : '生词本' }}
           </button>
         </div>
       </template>
@@ -411,53 +430,87 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
 
 <style scoped>
 .recall-shell {
-  max-width: 780px;
+  width: 100%;
+  max-width: 820px;
   margin: 0 auto;
-  min-height: calc(100vh - 148px);
+  padding: 24px 40px 26px;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  gap: 20px;
 }
 
 .recall-head {
-  display: grid;
-  grid-template-columns: auto 1fr auto;
-  align-items: center;
-  gap: 16px;
-  padding: 14px 24px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface-subtle);
-}
-
-.head-meta {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 16px;
 }
 
-.progress-num {
+.mode-text {
   font-size: 13px;
-  font-weight: 700;
-  color: var(--ink-secondary);
+  color: var(--muted);
+  white-space: nowrap;
 }
 
 .head-bar {
-  max-width: 280px;
-  width: 100%;
-  margin: 0 auto;
+  flex: 1;
+}
+
+.thin-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--surface-subtle);
+  overflow: hidden;
+}
+
+.thin-fill {
+  height: 100%;
+  background: var(--ink);
+  border-radius: 2px;
+  transition: width 0.25s ease;
+}
+
+.head-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.progress-num {
+  font-size: 15px;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.progress-num small {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.star-icon-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.star-icon-btn:hover {
+  background: var(--surface-subtle);
+  color: var(--ink);
 }
 
 .star-filled {
-  fill: #f59e0b;
-  color: #d97706;
+  fill: var(--marker-strong);
+  color: var(--marker-strong);
 }
 
 .recall-body {
-  flex: 1;
-  padding: 28px 32px 20px;
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 18px;
 }
 
 .word-hero {
@@ -466,43 +519,57 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
   gap: 10px;
 }
 
+.word-tags {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .word-line {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 16px;
   flex-wrap: wrap;
 }
 
 .headword {
-  font-size: clamp(32px, 4.2vw, 44px);
-  font-weight: 800;
+  font-family: var(--font-serif);
+  font-size: clamp(46px, 5.4vw, 74px);
+  font-weight: 400;
   letter-spacing: -0.025em;
-  line-height: 1.15;
+  line-height: 1.04;
   color: var(--ink);
+  overflow-wrap: anywhere;
 }
 
 .word-meta-row {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  align-items: baseline;
   flex-wrap: wrap;
 }
 
 .phonetic {
-  font-size: 15px;
-  color: var(--muted);
-  font-family: "Segoe UI", Arial, sans-serif;
-}
-
-.pos-tag {
-  font-size: 13px;
-  font-style: italic;
-  font-weight: 600;
+  font-family: var(--font-serif);
+  font-size: 18px;
   color: var(--ink-secondary);
 }
 
+.pos-tag {
+  margin-left: 14px;
+  font-family: var(--font-serif);
+  font-size: 16px;
+  font-style: italic;
+  color: var(--muted);
+}
+
+.dashed-divider {
+  border-top: 1px dashed var(--border-strong);
+}
+
+/* 回忆态 */
 .recall-stage {
-  flex: 1;
+  min-height: 112px;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -512,57 +579,67 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 12px;
-  padding: 12px 0;
+  gap: 14px;
+}
+
+.masked-box {
+  width: 100%;
+  height: 64px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 16px;
+  background: repeating-linear-gradient(
+    -45deg,
+    transparent 0 8px,
+    rgba(213, 206, 191, 0.18) 8px 9px
+  );
 }
 
 .recall-tip {
-  font-size: 13.5px;
+  font-size: 13px;
   color: var(--muted);
+  text-align: center;
 }
 
 .hint-box {
-  padding: 18px 20px;
-  border-radius: var(--radius-md);
-  background: #f8faff;
-  border: 1px solid #dbe4ff;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .hint-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
-  font-weight: 700;
-  color: var(--primary);
-  margin-bottom: 10px;
+  font-size: 12px;
+  color: var(--muted);
 }
 
 .sentence-en {
   font-family: var(--font-serif);
-  font-size: 16.5px;
-  line-height: 1.68;
+  font-size: 20px;
+  line-height: 1.6;
   color: var(--ink);
 }
 
-.sentence-en mark {
-  background: #dbe4ff;
-  color: #1d4ed8;
-  padding: 1px 5px;
-  border-radius: 4px;
-  font-weight: 700;
-}
-
-.sentence-zh {
-  margin-top: 6px;
-  font-size: 13.5px;
-  color: var(--muted);
-}
-
 .source-row {
-  margin-top: 8px;
+  margin-top: 2px;
+}
+
+.source-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-size: 12.5px;
   color: var(--muted);
+  padding-bottom: 2px;
+  border-bottom: 1px solid var(--border-strong);
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.source-link:hover {
+  color: var(--ink);
+  border-bottom-color: var(--ink);
 }
 
 .no-hint {
@@ -570,6 +647,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
   color: var(--muted);
 }
 
+/* 详情确认态 */
 .detail-stage {
   display: flex;
   flex-direction: column;
@@ -580,61 +658,53 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 10px 14px;
-  border-radius: var(--radius-sm);
+  gap: 10px;
+  flex-wrap: wrap;
   font-size: 13px;
+  color: var(--ink);
+}
+
+.rated-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
-.rated-banner.know {
-  background: var(--green-soft);
-  color: var(--green);
-  border: 1px solid var(--green-border);
+.rated-sep,
+.rated-desc {
+  color: var(--muted);
 }
 
-.rated-banner.fuzzy {
-  background: var(--amber-soft);
-  color: var(--amber);
-  border: 1px solid var(--amber-border);
+.sem-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: none;
 }
 
-.rated-banner.forget {
-  background: var(--red-soft);
-  color: var(--red);
-  border: 1px solid var(--red-border);
-}
-
-.undo-inline {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: inherit;
-  text-decoration: underline;
-}
+.sem-dot.know { background: var(--green); }
+.sem-dot.fuzzy { background: var(--amber); }
+.sem-dot.forget { background: var(--red); }
 
 .meaning-card {
   padding: 14px 18px;
   border-radius: var(--radius-md);
   background: var(--surface-subtle);
-  border: 1px solid var(--border);
 }
 
 .block-label {
   font-size: 12px;
-  font-weight: 700;
   color: var(--muted);
   margin-bottom: 6px;
-  letter-spacing: 0.02em;
 }
 
 .meaning-text {
-  font-size: 16px;
+  font-size: 17px;
   font-weight: 600;
   color: var(--ink);
-  line-height: 1.65;
+  line-height: 1.6;
 }
 
 .examples-block,
@@ -644,74 +714,60 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
   gap: 8px;
 }
 
-.example-item {
-  padding: 14px 16px;
-  border-radius: var(--radius-md);
-  background: #ffffff;
-  border: 1px solid var(--border);
-}
-
-.example-foot {
-  margin-top: 8px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.source-tag {
-  font-size: 12.5px;
-  color: var(--muted);
-}
-
-.jump-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--primary);
-}
-
-.jump-link:hover {
-  text-decoration: underline;
-}
-
-.notes-block ul {
-  margin: 0;
-  padding-left: 18px;
+.example-row {
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
+}
+
+.example-row:first-of-type {
+  border-top: none;
+  padding-top: 2px;
+}
+
+.sentence-detail {
+  font-family: var(--font-serif);
+  font-size: 18px;
+  line-height: 1.6;
+  color: var(--ink);
+}
+
+.sentence-zh {
   font-size: 13.5px;
   color: var(--ink-secondary);
 }
 
+.notes-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.note-pill {
+  height: auto;
+  padding: 5px 10px;
+  line-height: 1.4;
+}
+
+/* 完成态 */
 .done-stage {
-  flex: 1;
-  padding: 48px 32px;
+  padding: 44px 20px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
   text-align: center;
   gap: 12px;
 }
 
-.done-icon {
-  width: 56px;
-  height: 56px;
-  border-radius: 50%;
-  background: var(--green-soft);
+.done-check {
   color: var(--green);
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 
 .done-stage h2 {
-  font-size: 20px;
+  font-size: 22px;
+  font-weight: 700;
 }
 
 .done-stage p {
@@ -727,10 +783,9 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
   flex-wrap: wrap;
 }
 
+/* 底部评分按钮 */
 .recall-foot {
-  padding: 18px 28px 20px;
-  border-top: 1px solid var(--border);
-  background: var(--surface-subtle);
+  padding-top: 4px;
 }
 
 .rating-row {
@@ -740,71 +795,101 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown))
 }
 
 .rate-btn {
+  height: 62px;
+  padding: 0 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 4px;
-  padding: 13px 10px;
-  border-radius: var(--radius-md);
-  border: 1.5px solid;
-  transition: transform 0.1s ease, filter 0.15s ease;
+  gap: 12px;
+  text-align: left;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
 }
 
-.rate-btn:enabled:hover {
-  filter: brightness(0.96);
-  transform: translateY(-1px);
+.rate-btn:enabled:active {
+  transform: translateY(1px);
 }
 
-.rate-top {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 16px;
-}
-
-.rate-btn small {
-  font-size: 11.5px;
-  opacity: 0.85;
-}
-
-.rate-btn.know {
+.rate-btn.know:enabled:hover {
   background: var(--green-soft);
   border-color: var(--green-border);
-  color: var(--green);
 }
 
-.rate-btn.fuzzy {
+.rate-btn.fuzzy:enabled:hover {
   background: var(--amber-soft);
   border-color: var(--amber-border);
-  color: var(--amber);
 }
 
-.rate-btn.forget {
+.rate-btn.forget:enabled:hover {
   background: var(--red-soft);
   border-color: var(--red-border);
-  color: var(--red);
 }
 
+.rate-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rate-copy strong {
+  font-size: 15.5px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.2;
+}
+
+.rate-copy small {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rate-kbd {
+  margin-left: auto;
+}
+
+.rate-kbd.know { color: var(--green); }
+.rate-kbd.fuzzy { color: var(--amber); }
+.rate-kbd.forget { color: var(--red); }
+
 .aux-row {
-  margin-top: 12px;
+  margin-top: 16px;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 20px;
+  gap: 22px;
+  flex-wrap: wrap;
+}
+
+.aux-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--muted);
+  transition: color 0.15s ease;
+}
+
+.aux-btn:enabled:hover {
+  color: var(--ink);
 }
 
 .next-row {
   display: flex;
-  justify-content: center;
+  justify-content: flex-end;
 }
 
 .next-btn {
-  min-width: 240px;
+  min-width: 210px;
 }
 
-@media (max-width: 680px) {
-  .recall-body {
-    padding: 20px 18px;
+@media (max-width: 720px) {
+  .recall-shell {
+    padding: 20px;
   }
   .rating-row {
     grid-template-columns: 1fr;

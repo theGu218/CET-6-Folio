@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.request import ProxyHandler, Request, build_opener
 
 ROOT = Path(__file__).resolve().parents[1]
-ARCHIVE = ROOT / "dist/v3/CET6Coach-v3.0.0-windows-x64.zip"
+ARCHIVE = ROOT / "dist/v3/CET6Coach-v3.1.0-windows-x64.zip"
 
 
 def check(root: Path):

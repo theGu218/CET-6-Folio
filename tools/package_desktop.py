@@ -25,7 +25,7 @@ def main():
         if any(p.name in ("data", "progress.json") or p.suffix == ".log" for p in package.rglob("*")):
             raise RuntimeError("构建目录中发现非发布文件，已停止。")
         archive = shutil.make_archive(str(Path(work) / NAME), "zip", package.parent, NAME)
-        output = target / "CET6Coach-v3.0.0-windows-x64.zip"
+        output = target / "CET6Coach-v3.1.0-windows-x64.zip"
         Path(archive).replace(output)
         print(output)
 

@@ -1,4 +1,4 @@
-# CET-6 Coach 3.0 · 六级冲刺
+# CET-6 Coach 3.1 · 六级冲刺
 
 [![CI](https://github.com/theGu218/cet6-coach/actions/workflows/ci.yml/badge.svg)](https://github.com/theGu218/cet6-coach/actions/workflows/ci.yml)
 
@@ -6,7 +6,7 @@ Windows 本地六级背单词与真题阅读精读软件（FastAPI + Vue 3）。
 
 ## 开始使用
 
-1. 在 Releases 下载便携包 `CET6Coach-v3.0.0-windows-x64.zip`，完整解压到新目录。
+1. 在 Releases 下载便携包 `CET6Coach-v3.1.0-windows-x64.zip`，完整解压到新目录。
 2. 双击 `CET6Coach-portable\CET6Coach.exe`（保持与 `_internal` 同目录），无需安装 Python 或 Node.js。
 3. 程序仅监听本机随机端口，自动通过 Edge/Chrome 独立应用窗口打开；关闭窗口约 10 秒后后台服务自动退出。
 

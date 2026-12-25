@@ -8,7 +8,7 @@ from fastapi import APIRouter, Request, Response
 from api.state import AppState
 from repositories.store import SCHEMA, today_str
 
-APP_VERSION = "3.0.0"
+APP_VERSION = "3.1.0"
 
 
 def build_system_router(state: AppState) -> APIRouter:
